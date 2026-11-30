@@ -2,6 +2,7 @@ const { exigir } = require('./_lib/guarda');
 const ons = require('./_lib/ons');
 const { json } = require('./_lib/http');
 const { REGIOES, PADRAO } = require('./_lib/regioes');
+const { baixar, pontos, CARGA_TR } = require('./_lib/temporeal');
 
 const PERFIL = { AM: 1900, AP: 330, RR: 260, N: 7800 };
 const MMGD_PICO = { AM: 90, AP: 45, RR: 40, N: 900 };   // só para a demonstração (MW no meio-dia)
@@ -36,40 +37,41 @@ function simulado(area, dia) {
 
 const n = v => (v == null || v === '' || isNaN(+v)) ? null : +v;
 
-// Campos do dicionário "Carga Verificada" do ONS:
-//   val_cargaglobal      carga global (inclui o que foi atendido por MMGD)
-//   val_cargaglobalsmmg  carga global líquida de MMGD (o que a rede mediu)
-//   val_cargammgd        carga atendida por MMGD
-function lerVerificada(r) {
-  const glob = n(r.val_cargaglobal);
-  let medida = n(r.val_cargaglobalsmmg ?? r.val_cargaglobalsmmgd);
-  let mmgd = n(r.val_cargammgd);
-  if (medida == null && glob != null) medida = mmgd != null ? glob - mmgd : glob;
-  if (mmgd == null && glob != null && medida != null) mmgd = glob - medida;
-  const com = glob ?? (medida != null && mmgd != null ? medida + mmgd : null);
-  return { medida, mmgd, com_mmgd: com };
-}
-
-async function real(s, area, dia) {
+// Fontes (guia da API "Carga" no portal-integra.ons.org.br):
+// - Carga medida de HOJE: tempo real, minuto a minuto, conjuntos públicos Carga_AM/AP/RR_json (temporeal.js).
+// - Carga medida de dias passados: GET /cargaglobal/cargav, campo val_cargaglobal (carga verificada).
+// - Carga programada: GET /cargaglobal/cargap, campo val_cargaprogramada.
+// - Nas duas do Integra, din_referenciautc é o FIM da meia hora ("carga integralizada no fim do intervalo").
+// - MMGD: a API de carga não traz MMGD. Ela virá da MMGD programada do DESSEM; até lá fica
+//   indisponível (null), nunca zero.
+async function verificada(s, area, dia) {
   const params = { cod_areacarga: area, dat_referencia_ini: dia, dat_referencia_fim: dia };
-  let atual = s, mudou = false;
-  const [v, n1] = await ons.get(atual, '/cargaglobal/cargav', params); if (n1) { atual = n1; mudou = true; }
-  const [p, n2] = await ons.get(atual, '/cargaglobal/cargap', params); if (n2) { atual = n2; mudou = true; }
-  const pontos = new Map();
+  const [v, nova] = await ons.get(s, '/cargaglobal/cargav', params);
+  const out = [];
   for (const r of ons.lista(v)) {
-    const t = r.din_referenciautc || r.dat_referencia; if (!t) continue;
-    const v = lerVerificada(r);
-    if (v.medida == null) continue;
-    Object.assign(pontos.get(t) || pontos.set(t, {}).get(t), v);
+    const t = r.din_referenciautc, m = n(r.val_cargaglobal);
+    if (t && m != null) out.push({ instante: new Date(t).toISOString(), medida: m });
   }
+  return [out, nova];
+}
+async function programada(s, area, dia) {
+  const params = { cod_areacarga: area, dat_referencia_ini: dia, dat_referencia_fim: dia };
+  const [p, nova] = await ons.get(s, '/cargaglobal/cargap', params);
+  const out = [];
   for (const r of ons.lista(p)) {
-    const t = r.din_referenciautc || r.dat_referencia; if (!t) continue;
-    const pv = n(r.val_cargaglobalprogramada ?? r.val_cargaprogramada);
-    if (pv != null) (pontos.get(t) || pontos.set(t, {}).get(t)).prevista = pv;
+    const t = r.din_referenciautc, v = n(r.val_cargaprogramada ?? r.val_cargaglobalprogramada);
+    if (t && v != null) out.push({ instante: new Date(t).toISOString(), prevista: v });
   }
-  const serie = [...pontos.entries()].map(([t, x]) => ({ instante: new Date(t).toISOString(), ...x }))
-    .sort((a, b) => a.instante.localeCompare(b.instante));
-  return [serie, mudou ? atual : null];
+  return [out, nova];
+}
+async function tempoReal(area) {
+  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ instante: new Date(t).toISOString(), medida: v }));
+}
+// junta listas de pontos {instante, ...} num só eixo de tempo
+function juntar(...listas) {
+  const m = new Map();
+  for (const l of listas) for (const p of l) m.set(p.instante, { ...(m.get(p.instante) || {}), ...p });
+  return [...m.values()].sort((a, b) => a.instante.localeCompare(b.instante));
 }
 
 // Soma séries de várias áreas por instante. Um campo só entra na soma
@@ -93,10 +95,26 @@ function somar(series) {
 // "verificada" = carga medida, mantido para compatibilidade.
 const compat = serie => serie.map(p => (p.medida != null ? { ...p, verificada: p.medida } : p));
 
+// Desvio medida − programada da última meia hora completa: média da carga medida em (t − 30 min, t]
+// contra a programada de t (fim do intervalo). Com dados de meia hora, usa o próprio ponto t.
+function desvio(serie) {
+  const med = serie.filter(p => p.medida != null).map(p => [Date.parse(p.instante), p.medida]);
+  const prog = serie.filter(p => p.prevista != null).map(p => [Date.parse(p.instante), p.prevista]);
+  for (let i = prog.length - 1; i >= 0; i--) {
+    const [t, pv] = prog[i];
+    const dentro = med.filter(([x]) => x > t - 1800e3 && x <= t);
+    const minuto = dentro.length > 1;
+    if (minuto ? dentro.length < 20 || dentro.at(-1)[0] < t - 120e3 : !dentro.some(([x]) => x === t)) continue;
+    const media = dentro.reduce((a, [, v]) => a + v, 0) / dentro.length;
+    return { instante: new Date(t).toISOString(), medida: r1(media), prevista: pv, valor: r1(media - pv), pontos: dentro.length };
+  }
+  return null;
+}
+
 function resumo(serie) {
   const ult = serie.filter(p => p.medida != null).at(-1) || null;
   return {
-    serie: compat(serie), ultimo: ult ? { ...ult, verificada: ult.medida } : null,
+    serie: compat(serie), ultimo: ult ? { ...ult, verificada: ult.medida } : null, desvio: desvio(serie),
     registros: { verificada: serie.filter(p => p.medida != null).length, prevista: serie.filter(p => p.prevista != null).length },
   };
 }
@@ -113,16 +131,20 @@ module.exports = async (req, res) => {
   const t0 = Date.now();
   try {
     const porArea = {};
+    const ehHoje = dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+    const fonte = s.modo !== 'real' ? 'simulada' : ehHoje ? 'tempo_real' : 'verificada';
     let atual = s.modo === 'real' ? await ons.sessaoServico() : null;   // conta de serviço do ONS
+    const usar = nova => { if (nova) { atual = nova; ons.atualizarServico(nova); } };
     for (const area of REGIOES[regiao].areas) {   // sequencial para reaproveitar token renovado
-      if (s.modo === 'real') {
-        const [serie, nova] = await real(atual, area, dia);
-        if (nova) { atual = nova; ons.atualizarServico(nova); }
-        porArea[area] = serie;
-      } else porArea[area] = simulado(area, dia);
+      if (s.modo !== 'real') { porArea[area] = simulado(area, dia); continue; }
+      let med;
+      if (ehHoje) med = await tempoReal(area);
+      else { const [v, nv] = await verificada(atual, area, dia); usar(nv); med = v; }
+      const [p, np] = await programada(atual, area, dia); usar(np);
+      porArea[area] = juntar(med, p);
     }
     const areas = Object.keys(porArea);
-    const base = { modo: s.modo, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
+    const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: s.modo !== 'real', regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
     if (separado) {   // uma série por área (painel com os três gráficos)
       const por = {};
       for (const a of areas) por[a] = { nome: REGIOES[a]?.nome || a, ...resumo(porArea[a]) };
@@ -131,7 +153,7 @@ module.exports = async (req, res) => {
     const serie = areas.length === 1 ? porArea[areas[0]] : somar(Object.values(porArea));
     const r = resumo(serie), regs = {};
     for (const a of areas) regs[a] = resumo(porArea[a]).registros;
-    json(res, 200, { ...base, serie: r.serie, ultimo: r.ultimo, registros: regs });
+    json(res, 200, { ...base, serie: r.serie, ultimo: r.ultimo, desvio: r.desvio, registros: regs });
   } catch (e) {
     console.error('carga falhou:', e.status || '', e.message);
     if (e.status === 401) ons.esquecerServico();   // token do ONS recusado: autentica de novo na próxima

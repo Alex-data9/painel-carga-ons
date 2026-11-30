@@ -244,14 +244,11 @@ function desenharGer(d) {
 }
 
 // ---------- Cruzamento: geração do Norte × carga de AM + AP + RR ----------
-// A geração vem minuto a minuto; a carga, por semi-hora. Cada semi-hora [t, t+30 min) recebe a média
-// dos minutos de geração dentro dela (só se tiver ao menos 20 minutos) e é casada com o instante t da carga.
-const SEMI = 1800e3;
-function mediaSemi(lista) {
-  const b = new Map();
-  for (const [x, y] of lista || []) { const k = Math.floor(x / SEMI) * SEMI, v = b.get(k) || [0, 0]; v[0] += y; v[1]++; b.set(k, v); }
-  return new Map([...b].filter(([, v]) => v[1] >= 20).map(([k, v]) => [k, v[0] / v[1]]));
-}
+// Hoje tudo vem minuto a minuto (geração e carga do Norte, carga de AM, AP e RR em tempo real),
+// então os pontos são casados pelo mesmo minuto, sem médias nem deslocamento de intervalo.
+// (Na demonstração a carga dos estados é simulada por meia hora: casa só nesses minutos.)
+const MIN = 60e3;
+const porMinuto = lista => new Map((lista || []).map(([x, y]) => [Math.floor(x / MIN) * MIN, y]));
 
 function graficoCruz() {
   if (graficos.CZG) return [graficos.CZG, graficos.CZP];
@@ -293,10 +290,10 @@ function graficoCruz() {
 function desenharCruz(ger, car) {
   const [g, p] = graficoCruz();
   const ini = new Date(hoje() + 'T00:00:00-03:00').getTime();
-  const fontes = Object.fromEntries(FONTES.map(f => [f.chave, mediaSemi(ger.fontes?.[f.chave])]));
-  const cargaN = mediaSemi(ger.carga);
-  const carga3 = new Map((car.serie || []).filter(x => x.medida != null).map(x => [new Date(x.instante).getTime(), x.medida]));
-  // semi-horas em que há geração, carga Norte e carga dos três estados
+  const fontes = Object.fromEntries(FONTES.map(f => [f.chave, porMinuto(ger.fontes?.[f.chave])]));
+  const cargaN = porMinuto(ger.carga);
+  const carga3 = porMinuto((car.serie || []).filter(x => x.medida != null).map(x => [Date.parse(x.instante), x.medida]));
+  // minutos em que há geração, carga Norte e carga dos três estados
   const presentes = FONTES.filter(f => fontes[f.chave].size);
   const ts = [...cargaN.keys()].filter(t => carga3.has(t) && presentes.every(f => fontes[f.chave].has(t))).sort((a, b) => a - b);
   const pt = (m, t) => ({ x: t, y: Math.round(m.get(t) * 10) / 10 });
@@ -315,7 +312,7 @@ function desenharCruz(ger, car) {
     c.update('none');
   }
 
-  // cartões: última semi-hora com os dois lados, e a semi-hora de maior carga dos três estados
+  // cartões: último minuto com os dois lados, e o minuto de maior carga dos três estados
   const box = $('czCards'); box.textContent = '';
   const card = (rotulo, valor, sub, cor, dest) => {
     const m = document.createElement('div'); m.className = 'm' + (dest ? ' m-dest' : '');
@@ -330,7 +327,7 @@ function desenharCruz(ger, car) {
   const t = ts.at(-1);
   if (t == null) {
     for (const r of ['Carga AM + AP + RR', 'Participação no Norte', 'Cobertura térmica', 'Saldo Norte', 'Saldo no pico']) card(r, '–', '');
-    $('czRef').textContent = 'Ainda não há semi-hora de hoje com geração e carga dos três estados.';
+    $('czRef').textContent = 'Ainda não há minuto de hoje com geração e carga dos três estados.';
     return 0;
   }
   const c3 = carga3.get(t), cn = cargaN.get(t), gt = total(t), tt = ter.get(t);
@@ -341,7 +338,7 @@ function desenharCruz(ger, car) {
   card('Cobertura térmica', tt != null ? pct1(tt / c3 * 100) : '–', tt != null ? `térmica Norte: ${fmt(tt)}` : 'sem térmica', '#e25839');
   card('Saldo Norte', fmtS(gt - cn), gt >= cn ? 'Norte exporta' : 'Norte importa');
   card(`Saldo no pico (${hora(pico)})`, fmtS(saldoPico), `pico de AM + AP + RR: ${fmt(carga3.get(pico))}`, null, true);
-  $('czRef').textContent = `Referência: semi-hora das ${hora(t)} às ${hora(t + SEMI)} de hoje. A geração e a carga do Norte são médias dos minutos de cada semi-hora.`;
+  $('czRef').textContent = `Referência: ${hora(t)} de hoje. Geração e carga casadas minuto a minuto (dados em tempo real do ONS).`;
   return ts.length;
 }
 
@@ -451,7 +448,27 @@ function atualizarRecTodos() {
   $('recTodos').textContent = todosRecolhidos() ? 'Mostrar todas as informações' : 'Recolher todas as informações';
 }
 
+// Tooltip: em cada curva, o ponto mais próximo no tempo (as curvas têm resoluções diferentes:
+// carga medida minuto a minuto, programada por meia hora).
+function registrarModoX() {
+  if (!window.Chart || Chart.Interaction.modes.xProximo) return;
+  Chart.Interaction.modes.xProximo = (chart, e) => {
+    const pos = Chart.helpers.getRelativePosition(e, chart), itens = [];
+    if (pos.x < chart.chartArea.left || pos.x > chart.chartArea.right) return itens;
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (!chart.isDatasetVisible(di) || !meta.data.length) return;
+      let lo = 0, hi = meta.data.length - 1;
+      while (hi - lo > 1) { const m = (lo + hi) >> 1; if (meta.data[m].x < pos.x) lo = m; else hi = m; }
+      const idx = Math.abs(meta.data[lo].x - pos.x) <= Math.abs(meta.data[hi].x - pos.x) ? lo : hi;
+      if (Math.abs(meta.data[idx].x - pos.x) <= 24) itens.push({ element: meta.data[idx], datasetIndex: di, index: idx });
+    });
+    return itens;
+  };
+}
+
 function criarGrafico(canvas, cod) {
+  registrarModoX();
   if (!window.Chart) {
     $('erro').textContent = 'Biblioteca de gráficos não carregou (cdn.jsdelivr.net). Os números continuam funcionando.'; $('erro').hidden = false;
     return { data: { datasets: CURVAS.map(() => ({ data: [] })) }, options: { scales: { x: {} } }, update() {}, destroy() {} };
@@ -470,7 +487,7 @@ function criarGrafico(canvas, cod) {
     ]},
     options: {
       responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
-      interaction: { mode: 'index', intersect: false },
+      interaction: { mode: 'xProximo', intersect: false },
       layout: { padding: { top: 4, right: 6 } },
       scales: {
         x: { type: 'linear', ticks: { color: mut, callback: v => hora(v), maxRotation: 0, autoSkip: true }, grid: { display: false }, border: { color: borda },
@@ -486,17 +503,18 @@ function criarGrafico(canvas, cod) {
              title: { display: true, text: 'MW', color: mut, font: { weight: '600' } } },
       },
       plugins: {
-        legend: { position: 'top', align: 'start', labels: { color: css('--tinta'), boxWidth: 18, boxHeight: 2, padding: 12, font: { weight: '600' } } },
+        legend: { position: 'top', align: 'start', labels: { color: css('--tinta'), boxWidth: 18, boxHeight: 2, padding: 12, font: { weight: '600' },
+          filter: (it, data) => data.datasets[it.datasetIndex].data.length > 0 } },   // esconde curva sem dado (ex.: MMGD indisponível)
         tooltip: {
           backgroundColor: '#062f31', titleColor: '#fff', bodyColor: '#dceeef', padding: 10, cornerRadius: 8, boxPadding: 4,
           titleFont: { weight: '700' },
           callbacks: {
-            title: i => hora(i[0].parsed.x),
+            title: i => i.length ? hora(i[0].parsed.x) : '',
             label: i => ` ${i.dataset.label}: ${fmt(i.parsed.y)}`,
             footer: i => {
               if (SOLOS.includes(i[0]?.chart?.$area)) return '';
               const m = i.find(x => x.datasetIndex === 0), c = i.find(x => x.datasetIndex === 1);
-              return m && c ? `Δ com MMGD − medida: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
+              return m && c && m.parsed.x === c.parsed.x ? `Δ com MMGD − medida: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
             },
           },
         },
@@ -647,7 +665,7 @@ async function atualizar() {
       $('erro').hidden = true;
       $('dot').className = 'dot'; $('st').textContent = `Em dia (${Math.max(ger.latencia_ms, car.latencia_ms)} ms)`;
       $('consulta').textContent = `consultado às ${new Date(ger.consultado_em).toLocaleTimeString('pt-BR')}`;
-      $('regs').textContent = `semi-horas com os dois dados: ${regs}`;
+      $('regs').textContent = `minutos com os dois dados: ${regs}`;
       return;
     }
     const reg = ['AM', 'AP', 'RR'].includes(visao) ? visao : 'AM_AP_RR';
@@ -656,7 +674,7 @@ async function atualizar() {
     const d = await r.json().catch(() => ({}));
     if (r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || 'Sessão expirada. Entre de novo.'); }
     if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
-    if (d.por_area) for (const [cod, x] of Object.entries(d.por_area)) desenhar(cod, x);
+    if (d.por_area) for (const [cod, x] of Object.entries(d.por_area)) desenhar(cod, { ...x, fonte_medida: d.fonte_medida, mmgd_disponivel: d.mmgd_disponivel });
     else desenhar(visao === 'soma' ? 'SOMA' : visao, d);
     $('erro').hidden = true;
     $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
@@ -691,15 +709,23 @@ function desenhar(cod, d) {
   }
   g.update('none');
 
-  const u = d.ultimo;
-  const prevU = u ? (u.prevista ?? pts.find(p => p.instante === u.instante)?.prevista) : null;
+  const u = d.ultimo, dv = d.desvio;
+  // programada da meia hora em curso (o horário da programada marca o fim do intervalo)
+  const tU = u ? Date.parse(u.instante) : Date.now();
+  const progAtual = pts.find(p => p.prevista != null && p.x >= tU && p.x - 1800e3 < tU)?.prevista ?? (u?.prevista ?? null);
   const v = {
-    medida: fmt(u?.medida), mmgd: fmt(u?.mmgd), com_mmgd: fmt(u?.com_mmgd), prevista: fmt(prevU),
-    d_prog: u && prevU != null ? fmtS(u.medida - prevU) : '–',
+    medida: fmt(u?.medida), mmgd: fmt(u?.mmgd), com_mmgd: fmt(u?.com_mmgd), prevista: fmt(progAtual),
+    d_prog: dv ? fmtS(dv.valor) : '–',
     d_mmgd: u && u.com_mmgd != null ? fmtS(u.com_mmgd - u.medida) : '–',
   };
   for (const [k, t] of Object.entries(v)) el.querySelector(`[data-m="${k}"]`).textContent = t;
-  el.querySelector('.ref').textContent = u ? `Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : 'Sem dado medido neste dia.';
+  const fonte = { tempo_real: 'carga medida em tempo real (ONS, minuto a minuto)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
+  const partes = [];
+  if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);
+  else partes.push('Sem dado medido neste dia.');
+  if (dv) partes.push(`Δ da meia hora encerrada às ${hora(dv.instante)}.`);
+  if (d.mmgd_disponivel === false) partes.push('MMGD: aguardando o DESSEM.');
+  el.querySelector('.ref').textContent = partes.join(' ');
 }
 
 verificar().catch(e => mostrarLogin('Não consegui falar com o servidor: ' + e.message));

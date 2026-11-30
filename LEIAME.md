@@ -25,12 +25,17 @@ Sem login: botão "Ver demonstração" mostra dados SIMULADOS (desligue com `DEM
 ## Painel
 - Três gráficos lado a lado (Amazonas, Amapá, Roraima), um estado em foco (botão Focar ou seletor) ou a soma AM + AP + RR.
 - Botão Recolher em cada estado (e "Recolher todas as informações") esconde os cartões e deixa só o gráfico; a escolha fica salva no navegador.
-- Curvas: carga medida (`val_cargaglobalsmmg`, líquida de MMGD), carga com MMGD (`val_cargaglobal`) e carga programada; cartões com MMGD (`val_cargammgd`), Δ medida − programada e Δ com MMGD − medida.
+- Fontes dos dados (guia das APIs "Carga" e "EnergiaAgora" no portal-integra.ons.org.br):
+  1. **Carga medida, hoje**: tempo real, minuto a minuto, conjuntos públicos `https://tr.ons.org.br/Content/Get/Carga_AM_json`, `Carga_AP_json`, `Carga_RR_json` (`{instante, carga}`).
+  2. **Carga medida, dias anteriores**: `GET /cargaglobal/cargav` (carga verificada), campo `val_cargaglobal`, por meia hora.
+  3. **Carga programada**: `GET /cargaglobal/cargap`, campo `val_cargaprogramada`, por meia hora. Nas duas do Integra, `din_referenciautc` é o **fim** do intervalo.
+  4. **MMGD**: a API de carga não tem MMGD. A fonte prevista é a MMGD programada do DESSEM (`/dessem/arquivosrodada`, permissão GDESSEM). Até isso entrar, MMGD e "carga com MMGD" aparecem como indisponíveis (–), nunca como zero.
+  5. **Δ medida − programada**: média da carga medida na meia hora `(t − 30 min, t]` menos a programada de `t`, na última meia hora completa.
 - Zoom: arrastar sobre o gráfico, Ctrl + roda, pinça no celular, botões + / − / Dia inteiro (sincronizado entre os três, opcional). Shift + arrastar move a janela.
 - Tema: botão sol/lua no topo alterna modo claro e escuro (verde-petróleo); sem escolha salva, segue o tema do sistema (`tema.js`).
 - Medição de Δ: clique em dois pontos do mesmo gráfico (podem ser de curvas diferentes).
 - Aba **Geração Norte**: geração hidráulica, térmica, eólica e solar (áreas empilhadas ou linhas) e a carga do subsistema Norte, minuto a minuto, só o dia de hoje. `GET /api/geracao?sub=Norte` busca no servidor os conjuntos públicos do ONS `Geracao_Norte_<Fonte>_json` e `Carga_Norte_json` (em `https://tr.ons.org.br/Content/Get/…`, sem token; HTTP 204 = fonte sem usina, ex.: nuclear), com cache de 60 s. Para outro subsistema (SIN, Nordeste, SudesteECentroOeste, Sul), acrescente-o em `SUBSISTEMAS` em `api/geracao.js`.
-- Aba **Cruzamento** (só hoje): junta `/api/geracao?sub=Norte` e `/api/carga?regiao=AM_AP_RR` no navegador. A geração e a carga do Norte (por minuto) viram médias de cada semi-hora `[t, t + 30 min)` (só com 20 minutos ou mais) e são casadas com o instante `t` da carga verificada. Mostra a geração do Norte empilhada com a carga do Norte e a carga medida de AM + AP + RR, e um gráfico em % com a participação dos três estados na carga do Norte e a cobertura térmica (térmica do Norte ÷ carga dos três estados; é um indicador, não a origem da energia). Cartões: carga dos três estados, participação, cobertura térmica, saldo do Norte (geração − carga) e o saldo no pico dos três estados.
+- Aba **Cruzamento** (só hoje): junta `/api/geracao?sub=Norte` e `/api/carga?regiao=AM_AP_RR` no navegador, casando geração, carga do Norte e carga de AM + AP + RR pelo mesmo minuto (todos em tempo real). Mostra a geração do Norte empilhada com a carga do Norte e a carga medida dos três estados, e um gráfico em % com a participação dos três estados na carga do Norte e a cobertura térmica (térmica do Norte ÷ carga dos três estados; é um indicador, não a origem da energia). Cartões: carga dos três estados, participação, cobertura térmica, saldo do Norte (geração − carga) e o saldo no pico dos três estados.
 - `GET /api/carga?regiao=AM_AP_RR&dia=AAAA-MM-DD&separado=1` devolve uma série por área.
 
 ## Regiões

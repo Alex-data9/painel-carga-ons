@@ -4,28 +4,13 @@
 const { exigir } = require('./_lib/guarda');
 const { json } = require('./_lib/http');
 
-const BASE = (process.env.GERACAO_BASE_URL || 'https://tr.ons.org.br/Content/Get').replace(/\/+$/, '');
+const { baixar, pontos } = require('./_lib/temporeal');
 // Só o subsistema Norte interessa ao painel (os conjuntos existem também para SIN, Nordeste,
 // SudesteECentroOeste e Sul: basta acrescentar aqui).
 const SUBSISTEMAS = { Norte: 'Norte' };
 const FONTES = ['Hidraulica', 'Termica', 'Eolica', 'Solar', 'Nuclear'];
 
 const cache = new Map();   // sub -> { t, dados } (vale 60 s por instância)
-
-async function baixar(nome) {
-  let r;
-  try { r = await fetch(`${BASE}/${nome}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) }); }
-  catch { throw Object.assign(new Error('Não consegui falar com o ONS (geração).'), { status: 502 }); }
-  if (r.status === 204) return [];   // fonte sem usinas nesse subsistema (ex.: nuclear no Norte)
-  if (!r.ok) throw Object.assign(new Error(`ONS respondeu HTTP ${r.status} em ${nome}`), { status: 502 });
-  const lista = await r.json().catch(() => []);
-  return Array.isArray(lista) ? lista : [];
-}
-
-// [[epoch ms, MW], ...] com 1 casa decimal
-const pontos = (lista, campo) => lista
-  .filter(p => p && p.instante && p[campo] != null && !isNaN(+p[campo]))
-  .map(p => [new Date(p.instante).getTime(), Math.round(+p[campo] * 10) / 10]);
 
 module.exports = async (req, res) => {
   const s = await exigir(req, res); if (!s) return;
