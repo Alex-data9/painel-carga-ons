@@ -56,8 +56,14 @@ Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas 
 | `SESSION_SECRET` | sim | **sim** | chave do cookie (32+ caracteres aleatórios) |
 | `SUPABASE_URL` | sim | não | Supabase > Project Settings > API > Project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | sim | **sim** | Supabase > Project Settings > API Keys > `service_role` / secret key |
-| `RESEND_API_KEY` | sim | **sim** | chave da conta Resend que envia o código |
-| `EMAIL_REMETENTE` | sim | não | ex.: `Painel de Carga <acesso@dominio-verificado-no-resend>` |
+| `SMTP_HOST` | sim* | não | `smtp.gmail.com` (envio pelo Gmail; tem prioridade sobre o Resend) |
+| `SMTP_PORTA` | não | não | padrão `465` |
+| `SMTP_USUARIO` | sim* | não | o endereço Gmail que envia |
+| `SMTP_SENHA` | sim* | **sim** | senha de app do Gmail (16 letras), não a senha normal |
+| `EMAIL_REMETENTE` | não | não | nome e endereço no "De", ex.: `Painel de Carga <endereco@gmail.com>` |
+| `RESEND_API_KEY` | sim* | **sim** | alternativa ao SMTP, quando houver domínio verificado no Resend |
+
+\* Use o SMTP (Gmail) **ou** o Resend.
 | `ADMIN_EMAILS` | não | não | administradores, separados por vírgula |
 | `DOMINIOS_PERMITIDOS` | não | não | padrão `eneva.com.br` |
 | `DEMO_HABILITADA` | não | não | `0` desliga a demonstração |
