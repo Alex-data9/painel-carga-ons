@@ -92,4 +92,23 @@ function lista(resp) {
   return [];
 }
 
-module.exports = { autenticar, get, lista, ErroOns, BASE_URL };
+// ---- Conta de serviço: o servidor autentica no ONS com ONS_USUARIO / ONS_SENHA (variáveis de
+// ambiente da Vercel; nunca no código nem no git). O token fica só na memória da função e é
+// renovado quando vence. Para trocar de conta, basta mudar as duas variáveis e publicar de novo.
+let servico = null, emCurso = null;
+async function sessaoServico() {
+  if (servico && Date.now() / 1000 < servico.e) return servico;
+  if (emCurso) return emCurso;
+  emCurso = (async () => {
+    if (servico && servico.r) { try { return (servico = { ...servico, ...(await renovar(servico)) }); } catch {} }
+    const u = process.env.ONS_USUARIO, p = process.env.ONS_SENHA;
+    if (!u || !p) throw new ErroOns('Conta do ONS não configurada no servidor (ONS_USUARIO e ONS_SENHA).', 503);
+    try { return (servico = await autenticar(u, p)); }
+    catch (e) { throw new ErroOns(e.status === 401 ? 'A conta do ONS configurada no servidor foi recusada (confira ONS_USUARIO e ONS_SENHA).' : e.message, e.status === 401 ? 503 : e.status); }
+  })();
+  try { return await emCurso; } finally { emCurso = null; }
+}
+const atualizarServico = s => { if (s) servico = s; };
+const esquecerServico = () => { servico = null; };
+
+module.exports = { autenticar, get, lista, ErroOns, BASE_URL, sessaoServico, atualizarServico, esquecerServico };

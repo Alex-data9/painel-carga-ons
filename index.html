@@ -37,26 +37,32 @@
   <main class="login-form">
     <div class="login-caixa">
       <h2>Entrar</h2>
-      <p class="mut">Use seu usuário e senha do SINtegre.</p>
-      <form id="formLogin" autocomplete="on" novalidate>
-        <label for="usuario">Usuário (e-mail do SINtegre)</label>
-        <input id="usuario" name="username" type="email" inputmode="email" autocomplete="username" required>
-        <label for="senha">Senha</label>
-        <div class="senha">
-          <input id="senha" name="password" type="password" autocomplete="current-password" required>
-          <button id="verSenha" class="olho" type="button" aria-label="Mostrar senha" aria-pressed="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-          </button>
-        </div>
+      <p class="mut" id="loginSub">Use seu e-mail da Eneva. Enviamos um código de 6 dígitos para confirmar que é você.</p>
+      <form id="formEmail" autocomplete="on" novalidate>
+        <label for="email">E-mail corporativo</label>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="nome@eneva.com.br" required>
         <div id="erroLogin" class="erro" role="alert" hidden></div>
+        <button id="btnCodigo" class="btn btn-prim btn-largo" type="submit">Enviar código</button>
+      </form>
+      <form id="formCodigo" novalidate hidden>
+        <p class="enviado" id="enviadoPara"></p>
+        <label for="codigo">Código de 6 dígitos</label>
+        <input id="codigo" name="codigo" class="campo-codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+        <div id="erroCodigo" class="erro" role="alert" hidden></div>
         <button id="btnEntrar" class="btn btn-prim btn-largo" type="submit">Entrar</button>
+        <div class="cod-acoes">
+          <button id="btnTrocar" class="link" type="button">Usar outro e-mail</button>
+          <button id="btnReenviar" class="link" type="button">Reenviar código</button>
+        </div>
+      </form>
+      <div id="blocoDemo">
         <div class="ou"><span>ou</span></div>
         <button id="btnDemo" class="btn btn-sec btn-largo" type="button">Ver demonstração</button>
         <p class="nota-demo">A demonstração usa dados simulados.</p>
-      </form>
+      </div>
       <p class="nota">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        <span>A senha vai direto para a API do ONS e não é gravada. O painel guarda só o token de acesso, criptografado num cookie seguro, por até 8 horas.</span>
+        <span>Você não precisa de senha do ONS: o painel consulta o ONS com uma conta de serviço guardada só no servidor. A sessão fica num cookie criptografado por até 8 horas.</span>
       </p>
     </div>
   </main>
@@ -85,13 +91,14 @@
 
   <main class="conteudo" id="conteudo" data-aba="carga">
     <div id="aviso" class="aviso" hidden>
-      <b>Modo demonstração.</b> Os números de carga (AM, AP e RR) são simulados; entre com seu login do SINtegre para ver os reais. A aba Geração Norte já usa os dados públicos do ONS; no Cruzamento, a geração é real e a carga dos três estados, simulada.
+      <b>Modo demonstração.</b> Os números de carga (AM, AP e RR) são simulados; entre com seu e-mail da Eneva para ver os reais. A aba Geração Norte já usa os dados públicos do ONS; no Cruzamento, a geração é real e a carga dos três estados, simulada.
     </div>
 
     <div class="abas" role="tablist" aria-label="Seção">
       <button id="aba-carga" class="aba" role="tab" type="button" aria-selected="true" data-aba="carga">Carga AM, AP e RR</button>
       <button id="aba-ger" class="aba" role="tab" type="button" aria-selected="false" data-aba="ger">Geração Norte</button>
         <button id="aba-cruz" class="aba" role="tab" type="button" aria-selected="false" data-aba="cruz">Cruzamento</button>
+        <button id="aba-adm" class="aba" role="tab" type="button" aria-selected="false" data-aba="adm" hidden>Acessos</button>
     </div>
 
     <section class="barra" aria-label="Filtros">
@@ -106,6 +113,10 @@
       <div class="barra-tit" data-so="cruz">
         <h1 class="titulo">Geração do Norte × carga de AM, AP e RR</h1>
         <p class="nota-reg">Quanto os três estados pesam na carga do subsistema Norte, quanto da carga deles a térmica do Norte cobriria e se o Norte exporta ou importa energia. Hoje, em médias de 30 minutos.</p>
+      </div>
+      <div class="barra-tit" data-so="adm">
+        <h1 class="titulo">Acessos ao painel</h1>
+        <p class="nota-reg" id="admRegra"></p>
       </div>
       <div class="filtros">
         <div class="diaNav" role="group" aria-label="Dia" data-so="carga">
@@ -196,6 +207,35 @@
         <div class="chart"><canvas id="czPct" role="img" aria-label="Participação de AM, AP e RR na carga do Norte e cobertura térmica, em porcentagem"></canvas></div>
         <p class="ref cz-nota">A cobertura térmica é um indicador, não a origem da energia: compara a geração térmica de todo o Norte com a carga dos três estados.</p>
       </article>
+    </section>
+
+    <section id="secAdm" class="adm" aria-label="Administração de acessos" data-so="adm">
+      <div class="cartao adm-form">
+        <h2>Liberar ou bloquear um e-mail</h2>
+        <p class="mut">Liberar dá acesso a quem é de fora do domínio. Bloquear impede a entrada de qualquer e-mail, inclusive da Eneva, e derruba a sessão aberta na próxima consulta.</p>
+        <form id="formAdm" novalidate>
+          <label class="sr" for="admEmail">E-mail</label>
+          <input id="admEmail" type="email" placeholder="nome@empresa.com.br" autocomplete="off">
+          <button class="btn btn-prim" type="submit" data-acao="liberar">Liberar</button>
+          <button class="btn btn-sec" type="button" id="admBloquear" data-acao="bloquear">Bloquear</button>
+        </form>
+        <div id="erroAdm" class="erro" role="alert" hidden></div>
+      </div>
+      <div class="cartao">
+        <h2>Pessoas</h2>
+        <div class="tabela"><table id="tabUsuarios">
+          <thead><tr><th>E-mail</th><th>Situação</th><th>Acessos</th><th>Último acesso</th><th>Primeiro acesso</th><th><span class="sr">Ações</span></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+      <div class="cartao">
+        <h2>Registro de acessos</h2>
+        <p class="mut">Os 200 eventos mais recentes: entradas, saídas, códigos enviados, tentativas negadas e mudanças feitas aqui.</p>
+        <div class="tabela"><table id="tabLog">
+          <thead><tr><th>Quando</th><th>E-mail</th><th>Evento</th><th>Detalhe</th><th>IP</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
     </section>
 
     <section class="cartao medicao" aria-label="Medição de delta">

@@ -47,49 +47,60 @@ async function postJson(url, corpo) {
   return d;
 }
 
+let papel = 'demo', emailCodigo = '';
 async function verificar() {
   const d = await (await fetch('/api/sessao', { credentials: 'same-origin' })).json();
   if (d.erro) throw new Error(d.erro);
+  $('blocoDemo').hidden = d.demo === false && !d.logado;
   if (!d.logado) return mostrarLogin();
   mostrarPainel(d);
 }
 
+function erroEm(id, msg) { $(id).textContent = msg || ''; $(id).hidden = !msg; }
+function passoLogin(codigo) {
+  $('formEmail').hidden = codigo; $('formCodigo').hidden = !codigo;
+  if (codigo) { $('enviadoPara').replaceChildren('Enviamos um código para ', Object.assign(document.createElement('b'), { textContent: emailCodigo }), '. Ele vale por 10 minutos.'); $('codigo').value = ''; $('codigo').focus(); }
+  else $('email').focus();
+}
 function mostrarLogin(msg) {
   clearTimeout(timer); clearInterval(tick); proxima = 0;
   $('telaPainel').hidden = true; $('telaLogin').hidden = false;
-  $('erroLogin').hidden = !msg; $('erroLogin').textContent = msg || '';
-  $('senha').value = '';
-  ($('usuario').value ? $('senha') : $('usuario')).focus();
+  erroEm('erroCodigo'); erroEm('erroLogin', msg);
+  passoLogin(false);
 }
 
-async function entrar(corpo) {
-  $('btnEntrar').disabled = $('btnDemo').disabled = true;
-  $('erroLogin').hidden = true;
-  if (corpo.demo) $('btnDemo').textContent = 'Abrindo demonstração…';
-  else $('btnEntrar').textContent = 'Autenticando no ONS…';
-  try { await postJson('/api/login', corpo); $('senha').value = ''; await verificar(); }
-  catch (e) { $('erroLogin').textContent = e.message; $('erroLogin').hidden = false; }
-  finally {
-    $('btnEntrar').disabled = $('btnDemo').disabled = false;
-    $('btnEntrar').textContent = 'Entrar'; $('btnDemo').textContent = 'Ver demonstração';
-  }
+async function pedirCodigo(reenvio) {
+  const email = reenvio ? emailCodigo : $('email').value.trim().toLowerCase();
+  const erro = reenvio ? 'erroCodigo' : 'erroLogin';
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroEm(erro, 'Informe um e-mail válido.'); $('email').focus(); return; }
+  const btn = reenvio ? $('btnReenviar') : $('btnCodigo'), txt = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Enviando…'; erroEm(erro);
+  try {
+    await postJson('/api/acesso/codigo', { email });
+    emailCodigo = email; passoLogin(true);
+    if (reenvio) erroEm('erroCodigo', 'Enviamos um novo código.');
+  } catch (e) { erroEm(erro, e.message); }
+  finally { btn.disabled = false; btn.textContent = txt; }
 }
 
-$('formLogin').onsubmit = ev => {
+$('formEmail').onsubmit = ev => { ev.preventDefault(); pedirCodigo(false); };
+$('btnReenviar').onclick = () => pedirCodigo(true);
+$('btnTrocar').onclick = () => { erroEm('erroCodigo'); passoLogin(false); };
+$('codigo').oninput = () => { $('codigo').value = $('codigo').value.replace(/\D/g, '').slice(0, 6); if ($('codigo').value.length === 6) $('formCodigo').requestSubmit(); };
+$('formCodigo').onsubmit = async ev => {
   ev.preventDefault();
-  if (!$('usuario').value.trim() || !$('senha').value) {
-    $('erroLogin').textContent = 'Informe usuário e senha.'; $('erroLogin').hidden = false;
-    ($('usuario').value.trim() ? $('senha') : $('usuario')).focus();
-    return;
-  }
-  entrar({ usuario: $('usuario').value, senha: $('senha').value });
+  const codigo = $('codigo').value;
+  if (codigo.length !== 6) { erroEm('erroCodigo', 'O código tem 6 dígitos.'); return; }
+  $('btnEntrar').disabled = true; $('btnEntrar').textContent = 'Conferindo…'; erroEm('erroCodigo');
+  try { await postJson('/api/acesso/entrar', { email: emailCodigo, codigo }); await verificar(); }
+  catch (e) { erroEm('erroCodigo', e.message); $('codigo').select(); }
+  finally { $('btnEntrar').disabled = false; $('btnEntrar').textContent = 'Entrar'; }
 };
-$('btnDemo').onclick = () => entrar({ demo: true });
-$('verSenha').onclick = () => {
-  const ver = $('senha').type === 'password';
-  $('senha').type = ver ? 'text' : 'password';
-  $('verSenha').setAttribute('aria-pressed', String(ver));
-  $('verSenha').setAttribute('aria-label', ver ? 'Ocultar senha' : 'Mostrar senha');
+$('btnDemo').onclick = async () => {
+  $('btnDemo').disabled = true; $('btnDemo').textContent = 'Abrindo demonstração…';
+  try { await postJson('/api/login', { demo: true }); await verificar(); }
+  catch (e) { erroEm('erroLogin', e.message); }
+  finally { $('btnDemo').disabled = false; $('btnDemo').textContent = 'Ver demonstração'; }
 };
 function rotuloTema() {
   const esc = document.documentElement.dataset.tema === 'escuro';
@@ -112,6 +123,9 @@ function mostrarPainel(s) {
   $('badge').className = 'badge ' + (real ? 'real' : 'sim');
   $('aviso').hidden = real;
   $('usr').textContent = s.usuario;
+  papel = s.papel || 'demo';
+  $('aba-adm').hidden = papel !== 'admin';
+  if (papel !== 'admin' && aba === 'adm') mudarAba('carga', false);
   if (!iniciado) {
     iniciado = true;
     if (window.Chart && window.ChartZoom) Chart.register(window.ChartZoom);
@@ -143,7 +157,10 @@ function mostrarPainel(s) {
       if (b.dataset.z === 'reset') g.resetZoom(); else g.zoom(b.dataset.z === 'in' ? 1.5 : 1 / 1.5);
       sincronizar(g);
     });
-    mudarAba(['ger', 'cruz'].includes(lido('aba')) ? lido('aba') : 'carga', false);
+    $('formAdm').onsubmit = ev => { ev.preventDefault(); acaoAdm('liberar', $('admEmail').value); };
+    $('admBloquear').onclick = () => acaoAdm('bloquear', $('admEmail').value);
+    const salva = lido('aba');
+    mudarAba(['ger', 'cruz'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
   }
   atualizar();
 }
@@ -326,6 +343,52 @@ function desenharCruz(ger, car) {
   card(`Saldo no pico (${hora(pico)})`, fmtS(saldoPico), `pico de AM + AP + RR: ${fmt(carga3.get(pico))}`, null, true);
   $('czRef').textContent = `Referência: semi-hora das ${hora(t)} às ${hora(t + SEMI)} de hoje. A geração e a carga do Norte são médias dos minutos de cada semi-hora.`;
   return ts.length;
+}
+
+// ---------- Administração de acessos ----------
+const quando = t => t ? new Date(t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Manaus' }) : '–';
+const EVENTOS = { entrada: 'Entrou', saida: 'Saiu', codigo_enviado: 'Código enviado', codigo_errado: 'Código errado', negado: 'Acesso negado',
+  admin_liberar: 'Liberou', admin_bloquear: 'Bloqueou', admin_desbloquear: 'Desbloqueou', admin_retirar: 'Retirou liberação' };
+function celula(tr, txt, cls) { const td = document.createElement('td'); if (cls) td.className = cls; if (txt instanceof Node) td.append(txt); else td.textContent = txt ?? '–'; tr.append(td); return td; }
+function desenharAdm(d) {
+  $('admRegra').textContent = `Entra quem tem e-mail ${d.dominios.map(x => '@' + x).join(', ')} confirmado por código, ou quem você liberar. Administração: ${d.admins.join(', ')}.`;
+  const regra = Object.fromEntries(d.regras.map(r => [r.email, r.regra]));
+  const pessoas = new Map(d.usuarios.map(u => [u.email, u]));
+  for (const r of d.regras) if (!pessoas.has(r.email)) pessoas.set(r.email, { email: r.email });   // liberados/bloqueados que ainda não entraram
+  const tb = $('tabUsuarios').tBodies[0]; tb.textContent = '';
+  for (const u of pessoas.values()) {
+    const tr = document.createElement('tr');
+    const adm = d.admins.includes(u.email), sit = adm ? 'admin' : regra[u.email] || (u.acessos ? 'dominio' : '');
+    celula(tr, u.email);
+    celula(tr, Object.assign(document.createElement('span'), { className: 'sit ' + sit, textContent: { admin: 'Administrador', bloqueado: 'Bloqueado', liberado: 'Liberado', dominio: 'Ativo (domínio)' }[sit] || 'Sem acesso ainda' }));
+    celula(tr, String(u.acessos || 0), 'num');
+    celula(tr, quando(u.ultimo)); celula(tr, quando(u.criado));
+    const td = celula(tr, '');
+    if (!adm) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'ab';
+      const acao = regra[u.email] === 'bloqueado' ? 'desbloquear' : 'bloquear';
+      b.textContent = acao === 'bloquear' ? 'Bloquear' : 'Desbloquear';
+      b.onclick = () => acaoAdm(acao, u.email);
+      td.append(b);
+      if (regra[u.email] === 'liberado') { const r = document.createElement('button'); r.type = 'button'; r.className = 'ab'; r.textContent = 'Retirar liberação'; r.onclick = () => acaoAdm('retirar', u.email); td.append(' ', r); }
+    }
+    tb.append(tr);
+  }
+  if (!pessoas.size) { const tr = document.createElement('tr'); celula(tr, 'Ninguém entrou ainda.', 'vazio').colSpan = 6; tb.append(tr); }
+  const tl = $('tabLog').tBodies[0]; tl.textContent = '';
+  for (const e of d.log) {
+    const tr = document.createElement('tr');
+    celula(tr, quando(e.t)); celula(tr, e.email); celula(tr, EVENTOS[e.tipo] || e.tipo); celula(tr, e.detalhe || ''); celula(tr, e.ip || '');
+    tl.append(tr);
+  }
+  if (!d.log.length) { const tr = document.createElement('tr'); celula(tr, 'Sem registros ainda.', 'vazio').colSpan = 5; tl.append(tr); }
+}
+async function acaoAdm(acao, email) {
+  email = String(email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { erroEm('erroAdm', 'Informe um e-mail válido.'); return; }
+  erroEm('erroAdm');
+  try { desenharAdm(await postJson('/api/admin', { acao, email })); if ($('admEmail').value.trim().toLowerCase() === email) $('admEmail').value = ''; }
+  catch (e) { erroEm('erroAdm', e.message); }
 }
 
 function mudarDia(k) {
@@ -556,6 +619,17 @@ async function atualizar() {
       $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
       $('consulta').textContent = `consultado às ${new Date(d.consultado_em).toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = 'fonte: ONS, conjuntos Geracao_Norte_*_json e Carga_Norte_json';
+      return;
+    }
+    if (aba === 'adm') {
+      const r = await fetch('/api/admin', { credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro); }
+      if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
+      desenharAdm(d);
+      $('erro').hidden = true;
+      $('dot').className = 'dot'; $('st').textContent = 'Em dia';
+      $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
       return;
     }
     if (aba === 'cruz') {

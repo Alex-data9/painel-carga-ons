@@ -1,0 +1,45 @@
+-- Tabelas do controle de acesso do Painel de Carga (Supabase / Postgres).
+-- RLS ligado e nenhuma política: só a chave service_role (usada no servidor da Vercel) lê e grava.
+create table if not exists public.painel_usuarios (
+  email text primary key,
+  criado timestamptz not null default now(),
+  ultimo timestamptz,
+  acessos integer not null default 0,
+  origem text not null check (origem in ('admin', 'liberado', 'dominio'))
+);
+create table if not exists public.painel_regras (
+  email text primary key,
+  regra text not null check (regra in ('liberado', 'bloqueado')),
+  por text not null,
+  em timestamptz not null default now()
+);
+create table if not exists public.painel_codigos (
+  email text primary key,
+  hash text not null,
+  tentativas integer not null default 0,
+  expira timestamptz not null
+);
+create table if not exists public.painel_envios (
+  id bigint generated always as identity primary key,
+  email text not null,
+  ip text not null default '',
+  em timestamptz not null default now()
+);
+create index if not exists painel_envios_email_em on public.painel_envios (email, em);
+create index if not exists painel_envios_ip_em on public.painel_envios (ip, em);
+create table if not exists public.painel_log (
+  id bigint generated always as identity primary key,
+  t timestamptz not null default now(),
+  email text not null,
+  tipo text not null,
+  detalhe text not null default '',
+  ip text not null default ''
+);
+create index if not exists painel_log_t on public.painel_log (t desc);
+
+alter table public.painel_usuarios enable row level security;
+alter table public.painel_regras enable row level security;
+alter table public.painel_codigos enable row level security;
+alter table public.painel_envios enable row level security;
+alter table public.painel_log enable row level security;
+revoke all on public.painel_usuarios, public.painel_regras, public.painel_codigos, public.painel_envios, public.painel_log from anon, authenticated;

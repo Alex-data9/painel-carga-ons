@@ -3,16 +3,24 @@
 URL: https://painel-carga-ons.vercel.app (projeto Vercel `painel-carga-ons`, conta alex-data9)
 
 ## Uso
-1. Abra a URL e entre com usuário e senha do SINtegre (precisa do sistema APIAvaliacaoOperacao liberado em "Meus Sistemas").
-2. Escolha a região: Amazonas + Amapá + Roraima (soma), Amazonas, Amapá, Roraima ou Subsistema Norte (referência), e o dia.
+1. Abra a URL, digite seu e-mail da Eneva e clique em "Enviar código". Chega um código de 6 dígitos por e-mail (vale 10 min, 5 tentativas).
+2. Digite o código: o painel abre. Na primeira vez a conta é criada sozinha.
 3. Atualiza sozinho a cada 1 min (ou 5 min / desligado). "Sair" apaga a sessão.
-Sem login: botão "Ver demonstração" mostra dados SIMULADOS.
+Sem login: botão "Ver demonstração" mostra dados SIMULADOS (desligue com `DEMO_HABILITADA=0`).
+
+## Quem entra
+- Administradores (`ADMIN_EMAILS`) sempre entram e veem a aba **Acessos**.
+- E-mail bloqueado pelo administrador nunca entra; a sessão aberta cai na próxima consulta.
+- E-mail liberado pelo administrador entra, mesmo fora do domínio.
+- Qualquer e-mail de `DOMINIOS_PERMITIDOS` (padrão `eneva.com.br`) entra, depois de confirmado pelo código.
+- Aba **Acessos** (só administrador): liberar, bloquear, desbloquear, lista de pessoas e registro dos 200 últimos eventos (entrou, saiu, código enviado, código errado, acesso negado e ações do administrador, com IP).
+- Para trocar o código por e-mail por login Microsoft no futuro, só mudam `api/acesso/*` e a tela de login; as regras (`api/_lib/acesso.js`) e a sessão ficam iguais.
 
 ## Segurança
-- A senha só passa pela função `api/login.js` para o `POST /autenticar` do ONS; não é gravada nem registrada em log.
-- O cookie (`ons_sess0..3`) é httpOnly, Secure, SameSite=Strict e guarda só access/refresh token, criptografado com AES-256-GCM.
-  Chave: variável de ambiente `SESSION_SECRET` (tipo sensitive). Trocar essa variável derruba todas as sessões.
-- Sessão dura no máximo 8 h; o token é renovado via `/renovar` automaticamente.
+- Ninguém digita senha do ONS no site. O servidor consulta o ONS com a conta de serviço de `ONS_USUARIO` / `ONS_SENHA`, que ficam só nas variáveis de ambiente (nunca no código nem no git). O token do ONS fica só na memória da função.
+- O cookie (`ons_sess0`) é httpOnly, Secure, SameSite=Strict, criptografado com AES-256-GCM (`SESSION_SECRET`) e guarda só o e-mail e a hora de entrada. Dura no máximo 8 h. Trocar `SESSION_SECRET` derruba todas as sessões.
+- Códigos de acesso ficam no banco só como HMAC (nunca o código em si); limite de 5 pedidos por e-mail e 30 por IP a cada 15 min.
+- Banco: Supabase. Tabelas `painel_usuarios`, `painel_regras`, `painel_codigos`, `painel_envios`, `painel_log` com RLS ligado e sem políticas: a chave pública não lê nada; só o servidor, com `SUPABASE_SERVICE_ROLE_KEY`. Esquema em `supabase/esquema.sql`.
 
 ## Painel
 - Três gráficos lado a lado (Amazonas, Amapá, Roraima), um estado em foco (botão Focar ou seletor) ou a soma AM + AP + RR.
@@ -30,13 +38,27 @@ Os dicionários de dados do ONS (Carga Verificada e Carga Programada) listam AM,
 A opção "soma" junta as três por horário, só quando as três têm o dado.
 
 ## Arquivos
-- `index.html`, `app.js`, `estilo.css`: tela de login e painel (fonte Manrope local em `fonts/`; logo e foto de usina da Eneva em `img/`)
-- `api/login.js`, `api/logout.js`, `api/sessao.js`, `api/carga.js`: funções serverless (Node 22, sem dependências)
-- `api/_lib/`: sessão em cookie, cliente da API do ONS, lista de regiões
+- `index.html`, `app.js`, `estilo.css`, `tema.js`: tela de login e painel (fonte Manrope local em `fonts/`; logo e foto de usina da Eneva em `img/`)
+- `api/acesso/codigo.js`, `api/acesso/entrar.js`: login por código no e-mail
+- `api/admin.js`: aba Acessos (só administrador)
+- `api/login.js` (só demonstração), `api/logout.js`, `api/sessao.js`, `api/carga.js`, `api/geracao.js`
+- `api/_lib/`: sessão em cookie, regras de acesso, banco (Supabase), envio de e-mail, cliente da API do ONS, lista de regiões
+- `supabase/esquema.sql`: tabelas do controle de acesso
 - `vercel.json`: região gru1 (São Paulo) e cabeçalhos de segurança
 
 ## Variáveis de ambiente
-| Variável | Obrigatória | Para quê |
-|---|---|---|
-| `SESSION_SECRET` | sim | chave do cookie (32+ caracteres aleatórios) |
-| `ONS_BASE_URL` | não | padrão `https://integra.ons.org.br/api` |
+Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas secretas). Localmente: arquivo `.env.local` (ignorado pelo git; modelo em `.env.example`).
+
+| Variável | Obrigatória | Secreta | Para quê |
+|---|---|---|---|
+| `ONS_USUARIO` | sim | não | e-mail da conta de serviço do SINtegre |
+| `ONS_SENHA` | sim | **sim** | senha dessa conta |
+| `SESSION_SECRET` | sim | **sim** | chave do cookie (32+ caracteres aleatórios) |
+| `SUPABASE_URL` | sim | não | Supabase > Project Settings > API > Project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | sim | **sim** | Supabase > Project Settings > API Keys > `service_role` / secret key |
+| `RESEND_API_KEY` | sim | **sim** | chave da conta Resend que envia o código |
+| `EMAIL_REMETENTE` | sim | não | ex.: `Painel de Carga <acesso@dominio-verificado-no-resend>` |
+| `ADMIN_EMAILS` | não | não | administradores, separados por vírgula |
+| `DOMINIOS_PERMITIDOS` | não | não | padrão `eneva.com.br` |
+| `DEMO_HABILITADA` | não | não | `0` desliga a demonstração |
+| `ONS_BASE_URL`, `GERACAO_BASE_URL` | não | não | só para testes |

@@ -1,4 +1,4 @@
-const sessao = require('./_lib/sessao');
+const { exigir } = require('./_lib/guarda');
 const ons = require('./_lib/ons');
 const { json } = require('./_lib/http');
 const { REGIOES, PADRAO } = require('./_lib/regioes');
@@ -102,9 +102,7 @@ function resumo(serie) {
 }
 
 module.exports = async (req, res) => {
-  let s;
-  try { s = sessao.ler(req); } catch (e) { return json(res, 500, { erro: e.message }); }
-  if (!s) return json(res, 401, { erro: 'Sessão expirada. Entre de novo.' });
+  const s = await exigir(req, res); if (!s) return;
 
   const url = new URL(req.url, 'http://x');
   const regiao = REGIOES[url.searchParams.get('regiao')] ? url.searchParams.get('regiao') : PADRAO;
@@ -115,15 +113,14 @@ module.exports = async (req, res) => {
   const t0 = Date.now();
   try {
     const porArea = {};
-    let atual = s, renovada = false;
+    let atual = s.modo === 'real' ? await ons.sessaoServico() : null;   // conta de serviço do ONS
     for (const area of REGIOES[regiao].areas) {   // sequencial para reaproveitar token renovado
       if (s.modo === 'real') {
         const [serie, nova] = await real(atual, area, dia);
-        if (nova) { atual = nova; renovada = true; }
+        if (nova) { atual = nova; ons.atualizarServico(nova); }
         porArea[area] = serie;
       } else porArea[area] = simulado(area, dia);
     }
-    if (renovada) sessao.gravar(res, atual);
     const areas = Object.keys(porArea);
     const base = { modo: s.modo, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
     if (separado) {   // uma série por área (painel com os três gráficos)
@@ -137,7 +134,7 @@ module.exports = async (req, res) => {
     json(res, 200, { ...base, serie: r.serie, ultimo: r.ultimo, registros: regs });
   } catch (e) {
     console.error('carga falhou:', e.status || '', e.message);
-    if (e.status === 401) { sessao.apagar(res); return json(res, 401, { erro: e.message }); }
-    json(res, 502, { erro: e.message, modo: s.modo });
+    if (e.status === 401) ons.esquecerServico();   // token do ONS recusado: autentica de novo na próxima
+    json(res, e.status === 503 ? 503 : 502, { erro: e.status === 401 ? 'O ONS recusou o acesso da conta de serviço. Tente de novo em instantes.' : e.message, modo: s.modo });
   }
 };

@@ -1,0 +1,73 @@
+// Dados do controle de acesso: usuários, regras (liberado/bloqueado), códigos, envios e registro.
+// Produção: Supabase (Postgres) pela API REST, com a chave service_role, que só existe no servidor
+// (variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY). As tabelas têm RLS ligado e nenhuma política,
+// então a chave pública (anon) não lê nada. Esquema em supabase/esquema.sql.
+// Testes locais: ARMAZENAMENTO=memoria guarda tudo na memória do processo (nunca em produção).
+const URL_SB = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const CHAVE_SB = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const memoria = process.env.ARMAZENAMENTO === 'memoria' && process.env.VERCEL_ENV !== 'production';
+
+const erro = m => Object.assign(new Error(m), { status: 503 });
+
+async function rest(metodo, caminho, corpo, extra = {}) {
+  if (!URL_SB || !CHAVE_SB) throw erro('Armazenamento não configurado no servidor (SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY).');
+  let r;
+  try {
+    r = await fetch(`${URL_SB}/rest/v1/${caminho}`, {
+      method: metodo,
+      headers: { apikey: CHAVE_SB, Authorization: `Bearer ${CHAVE_SB}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch { throw erro('Não consegui falar com o Supabase.'); }
+  const txt = await r.text();
+  if (!r.ok) { console.error('supabase', metodo, caminho.split('?')[0], r.status, txt.slice(0, 200)); throw erro(`Supabase respondeu HTTP ${r.status}.`); }
+  return txt ? JSON.parse(txt) : null;
+}
+const eq = v => 'eq.' + encodeURIComponent(v);
+const upsert = (tabela, linha, chave = 'email') => rest('POST', `${tabela}?on_conflict=${chave}`, linha, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+
+// ---- memória (mesma interface) ----
+const M = { usuarios: new Map(), regras: new Map(), codigos: new Map(), envios: [], log: [] };
+
+const supabase = {
+  async regra(email) { return (await rest('GET', `painel_regras?select=regra&email=${eq(email)}`))[0]?.regra || null; },
+  async regras() { return rest('GET', 'painel_regras?select=email,regra,por,em&order=email'); },
+  async definirRegra(email, regra, por) { return upsert('painel_regras', { email, regra, por, em: new Date().toISOString() }); },
+  async apagarRegra(email) { return rest('DELETE', `painel_regras?email=${eq(email)}`); },
+  async contarEnvios(email, ip, desde) {
+    const iso = encodeURIComponent(new Date(desde).toISOString());
+    const [a, b] = await Promise.all([rest('GET', `painel_envios?select=id&email=${eq(email)}&em=gte.${iso}&limit=100`), rest('GET', `painel_envios?select=id&ip=${eq(ip)}&em=gte.${iso}&limit=100`)]);
+    return [a.length, b.length];
+  },
+  async registrarEnvio(email, ip) { return rest('POST', 'painel_envios', { email, ip }, { Prefer: 'return=minimal' }); },
+  async salvarCodigo(email, hash, expira) { return upsert('painel_codigos', { email, hash, tentativas: 0, expira: new Date(expira).toISOString() }); },
+  async lerCodigo(email) { const c = (await rest('GET', `painel_codigos?select=hash,tentativas,expira&email=${eq(email)}`))[0]; return c ? { ...c, expira: Date.parse(c.expira) } : null; },
+  async errouCodigo(email, tentativas) { return rest('PATCH', `painel_codigos?email=${eq(email)}`, { tentativas }, { Prefer: 'return=minimal' }); },
+  async apagarCodigo(email) { return rest('DELETE', `painel_codigos?email=${eq(email)}`); },
+  async usuario(email) { return (await rest('GET', `painel_usuarios?select=*&email=${eq(email)}`))[0] || null; },
+  async salvarUsuario(u) { return upsert('painel_usuarios', u); },
+  async usuarios() { return rest('GET', 'painel_usuarios?select=*&order=ultimo.desc.nullslast&limit=1000'); },
+  async evento(e) { return rest('POST', 'painel_log', e, { Prefer: 'return=minimal' }); },
+  async log(n = 200) { return rest('GET', `painel_log?select=t,email,tipo,detalhe,ip&order=t.desc&limit=${n}`); },
+};
+
+const local = {
+  async regra(email) { return M.regras.get(email)?.regra || null; },
+  async regras() { return [...M.regras.values()].sort((a, b) => a.email.localeCompare(b.email)); },
+  async definirRegra(email, regra, por) { M.regras.set(email, { email, regra, por, em: new Date().toISOString() }); },
+  async apagarRegra(email) { M.regras.delete(email); },
+  async contarEnvios(email, ip, desde) { const r = M.envios.filter(e => e.em >= desde); return [r.filter(e => e.email === email).length, r.filter(e => e.ip === ip).length]; },
+  async registrarEnvio(email, ip) { M.envios.push({ email, ip, em: Date.now() }); },
+  async salvarCodigo(email, hash, expira) { M.codigos.set(email, { hash, tentativas: 0, expira }); },
+  async lerCodigo(email) { const c = M.codigos.get(email); return c ? { ...c } : null; },
+  async errouCodigo(email, tentativas) { const c = M.codigos.get(email); if (c) c.tentativas = tentativas; },
+  async apagarCodigo(email) { M.codigos.delete(email); },
+  async usuario(email) { return M.usuarios.has(email) ? { ...M.usuarios.get(email) } : null; },
+  async salvarUsuario(u) { M.usuarios.set(u.email, { ...u }); },
+  async usuarios() { return [...M.usuarios.values()].sort((a, b) => String(b.ultimo).localeCompare(String(a.ultimo))); },
+  async evento(e) { M.log.unshift({ t: new Date().toISOString(), ...e }); M.log.length = Math.min(M.log.length, 1000); },
+  async log(n = 200) { return M.log.slice(0, n); },
+};
+
+module.exports = memoria ? local : supabase;

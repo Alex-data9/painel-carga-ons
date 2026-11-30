@@ -1,7 +1,7 @@
 // Geração por fonte e carga do subsistema Norte, minuto a minuto, no dia de hoje.
 // Fonte: conjuntos públicos "Geracao_<Subsistema>_<Fonte>_json" e "Carga_<Subsistema>_json"
 // do ONS (os mesmos do painel "Energia Agora"; não precisam de token e só trazem o dia atual).
-const sessao = require('./_lib/sessao');
+const { exigir } = require('./_lib/guarda');
 const { json } = require('./_lib/http');
 
 const BASE = (process.env.GERACAO_BASE_URL || 'https://tr.ons.org.br/Content/Get').replace(/\/+$/, '');
@@ -28,9 +28,7 @@ const pontos = (lista, campo) => lista
   .map(p => [new Date(p.instante).getTime(), Math.round(+p[campo] * 10) / 10]);
 
 module.exports = async (req, res) => {
-  let s;
-  try { s = sessao.ler(req); } catch (e) { return json(res, 500, { erro: e.message }); }
-  if (!s) return json(res, 401, { erro: 'Sessão expirada. Entre de novo.' });
+  const s = await exigir(req, res); if (!s) return;
 
   const url = new URL(req.url, 'http://x');
   const sub = SUBSISTEMAS[url.searchParams.get('sub')] ? url.searchParams.get('sub') : 'Norte';
