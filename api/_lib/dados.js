@@ -4,7 +4,7 @@
 // então a chave pública (anon) não lê nada. Esquema em supabase/esquema.sql.
 // Testes locais: ARMAZENAMENTO=memoria guarda tudo na memória do processo (nunca em produção).
 const URL_SB = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-const CHAVE_SB = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const CHAVE_SB = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const memoria = process.env.ARMAZENAMENTO === 'memoria' && process.env.VERCEL_ENV !== 'production';
 
 const erro = m => Object.assign(new Error(m), { status: 503 });
@@ -15,13 +15,18 @@ async function rest(metodo, caminho, corpo, extra = {}) {
   try {
     r = await fetch(`${URL_SB}/rest/v1/${caminho}`, {
       method: metodo,
-      headers: { apikey: CHAVE_SB, Authorization: `Bearer ${CHAVE_SB}`, 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
+      // chaves novas (sb_secret_...) vão só no cabeçalho apikey; as antigas (JWT service_role) também como Bearer
+      headers: { apikey: CHAVE_SB, ...(CHAVE_SB.startsWith('sb_') ? {} : { Authorization: `Bearer ${CHAVE_SB}` }), 'Content-Type': 'application/json', Accept: 'application/json', ...extra },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
       signal: AbortSignal.timeout(8000),
     });
   } catch { throw erro('Não consegui falar com o Supabase.'); }
   const txt = await r.text();
-  if (!r.ok) { console.error('supabase', metodo, caminho.split('?')[0], r.status, txt.slice(0, 200)); throw erro(`Supabase respondeu HTTP ${r.status}.`); }
+  if (!r.ok) {
+    console.error('supabase', metodo, caminho.split('?')[0], r.status, txt.slice(0, 200));
+    if (r.status === 401 || r.status === 403) throw erro('O Supabase recusou a chave do servidor. Confira se SUPABASE_SERVICE_ROLE_KEY é a chave secreta (sb_secret_… ou service_role), não a publicável/anon.');
+    throw erro(`Supabase respondeu HTTP ${r.status}.`);
+  }
   return txt ? JSON.parse(txt) : null;
 }
 const eq = v => 'eq.' + encodeURIComponent(v);
