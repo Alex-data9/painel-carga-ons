@@ -3,6 +3,7 @@ const ons = require('./_lib/ons');
 const { json } = require('./_lib/http');
 const { REGIOES, PADRAO } = require('./_lib/regioes');
 const { baixar, pontos, CARGA_TR } = require('./_lib/temporeal');
+const aberta = require('./_lib/cargaaberta');
 
 const PERFIL = { AM: 1900, AP: 330, RR: 260, N: 7800 };
 const MMGD_PICO = { AM: 90, AP: 45, RR: 40, N: 900 };   // só para a demonstração (MW no meio-dia)
@@ -37,14 +38,17 @@ function simulado(area, dia) {
 
 const n = v => (v == null || v === '' || isNaN(+v)) ? null : +v;
 
-// Fontes (guia da API "Carga" no portal-integra.ons.org.br):
-// - Carga medida de HOJE: tempo real, minuto a minuto, conjuntos públicos Carga_AM/AP/RR_json (temporeal.js).
-// - Carga medida de dias passados: GET /cargaglobal/cargav, campo val_cargaglobal (carga verificada).
-// - Carga programada: GET /cargaglobal/cargap, campo val_cargaprogramada.
-// - Nas duas do Integra, din_referenciautc é o FIM da meia hora ("carga integralizada no fim do intervalo").
-// - MMGD: a API de carga não traz MMGD. Ela virá da MMGD programada do DESSEM; até lá fica
-//   indisponível (null), nunca zero.
-async function verificada(s, area, dia) {
+// Fontes (modo real):
+// - Carga verificada com MMGD: API pública dos Dados Abertos do ONS (cargaaberta.js), meia hora,
+//   atualizada ao longo do dia: val_cargaglobal (com MMGD), val_cargaglobalsmmgd (sem MMGD), val_cargammgd.
+//   Se ela falhar, cai no Integra GET /cargaglobal/cargav (val_cargaglobal, sem MMGD separada).
+// - HOJE: carga em tempo real minuto a minuto (Carga_AM/AP/RR_json, temporeal.js). Esse valor é a carga
+//   global, com MMGD (bate com val_cargaglobal). A carga sem MMGD de cada minuto é ela menos a MMGD
+//   verificada da meia hora que contém o minuto.
+// - Carga programada: Integra GET /cargaglobal/cargap (val_cargaprogramada); se falhar, Dados Abertos
+//   cargaprogramada (val_cargaglobalprogramada). Também é carga global (com MMGD).
+// - din_referenciautc é o FIM da meia hora em todas.
+async function verificadaIntegra(s, area, dia) {
   const params = { cod_areacarga: area, dat_referencia_ini: dia, dat_referencia_fim: dia };
   const [v, nova] = await ons.get(s, '/cargaglobal/cargav', params);
   const out = [];
@@ -54,7 +58,7 @@ async function verificada(s, area, dia) {
   }
   return [out, nova];
 }
-async function programada(s, area, dia) {
+async function programadaIntegra(s, area, dia) {
   const params = { cod_areacarga: area, dat_referencia_ini: dia, dat_referencia_fim: dia };
   const [p, nova] = await ons.get(s, '/cargaglobal/cargap', params);
   const out = [];
@@ -65,8 +69,20 @@ async function programada(s, area, dia) {
   return [out, nova];
 }
 async function tempoReal(area) {
-  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ instante: new Date(t).toISOString(), medida: v }));
+  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ t, v }));
 }
+// minuto a minuto: com MMGD = tempo real; MMGD = a da meia hora (fim t) que contém o minuto
+function combinarMinuto(tr, meias) {
+  const fins = meias.map(p => [Date.parse(p.instante), p.mmgd]);
+  let j = 0;
+  return tr.map(({ t, v }) => {
+    while (j < fins.length && fins[j][0] < t) j++;
+    const mm = j < fins.length && fins[j][0] - 1800e3 < t ? fins[j][1] : null;
+    return { instante: new Date(t).toISOString(), com_mmgd: v, mmgd: mm, medida: mm != null ? r1(v - mm) : null };
+  });
+}
+const quieto = async (f, rotulo) => { try { return await f(); } catch (e) { console.warn(rotulo, 'falhou:', e.status || '', e.message); return null; } };
+
 // junta listas de pontos {instante, ...} num só eixo de tempo
 function juntar(...listas) {
   const m = new Map();
@@ -95,10 +111,12 @@ function somar(series) {
 // "verificada" = carga medida, mantido para compatibilidade.
 const compat = serie => serie.map(p => (p.medida != null ? { ...p, verificada: p.medida } : p));
 
-// Desvio medida − programada da última meia hora completa: média da carga medida em (t − 30 min, t]
-// contra a programada de t (fim do intervalo). Com dados de meia hora, usa o próprio ponto t.
+// Desvio carga − programada da última meia hora completa: média da carga com MMGD (a programada também é
+// global) em (t − 30 min, t] contra a programada de t (fim do intervalo). Sem a carga com MMGD, usa a medida.
+// Com dados de meia hora, usa o próprio ponto t.
 function desvio(serie) {
-  const med = serie.filter(p => p.medida != null).map(p => [Date.parse(p.instante), p.medida]);
+  const campo = serie.some(p => p.com_mmgd != null) ? 'com_mmgd' : 'medida';
+  const med = serie.filter(p => p[campo] != null).map(p => [Date.parse(p.instante), p[campo]]);
   const prog = serie.filter(p => p.prevista != null).map(p => [Date.parse(p.instante), p.prevista]);
   for (let i = prog.length - 1; i >= 0; i--) {
     const [t, pv] = prog[i];
@@ -106,16 +124,18 @@ function desvio(serie) {
     const minuto = dentro.length > 1;
     if (minuto ? dentro.length < 20 || dentro.at(-1)[0] < t - 120e3 : !dentro.some(([x]) => x === t)) continue;
     const media = dentro.reduce((a, [, v]) => a + v, 0) / dentro.length;
-    return { instante: new Date(t).toISOString(), medida: r1(media), prevista: pv, valor: r1(media - pv), pontos: dentro.length };
+    return { instante: new Date(t).toISOString(), campo, carga: r1(media), medida: r1(media), prevista: pv, valor: r1(media - pv), pontos: dentro.length };
   }
   return null;
 }
 
 function resumo(serie) {
-  const ult = serie.filter(p => p.medida != null).at(-1) || null;
+  // último ponto completo (com e sem MMGD); a MMGD da meia hora em curso só sai quando ela fecha
+  const ult = serie.filter(p => p.medida != null && (p.com_mmgd != null || p.mmgd == null)).at(-1)
+    || serie.filter(p => p.medida != null || p.com_mmgd != null).at(-1) || null;
   return {
     serie: compat(serie), ultimo: ult ? { ...ult, verificada: ult.medida } : null, desvio: desvio(serie),
-    registros: { verificada: serie.filter(p => p.medida != null).length, prevista: serie.filter(p => p.prevista != null).length },
+    registros: { verificada: serie.filter(p => p.medida != null || p.com_mmgd != null).length, prevista: serie.filter(p => p.prevista != null).length },
   };
 }
 
@@ -132,19 +152,38 @@ module.exports = async (req, res) => {
   try {
     const porArea = {};
     const ehHoje = dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-    const fonte = s.modo !== 'real' ? 'simulada' : ehHoje ? 'tempo_real' : 'verificada';
-    let atual = s.modo === 'real' ? await ons.sessaoServico() : null;   // conta de serviço do ONS
-    const usar = nova => { if (nova) { atual = nova; ons.atualizarServico(nova); } };
+    const fontes = new Set();
+    let atual = null, semIntegra = false;   // conta de serviço do ONS: só autentica se precisar
+    const integra = async f => {
+      if (semIntegra) throw new Error('Integra indisponível');
+      try {
+        atual ||= await ons.sessaoServico();
+        const [r, nova] = await f(atual);
+        if (nova) { atual = nova; ons.atualizarServico(nova); }
+        return r;
+      } catch (e) { if (e.status === 401) ons.esquecerServico(); semIntegra = true; throw e; }
+    };
     for (const area of REGIOES[regiao].areas) {   // sequencial para reaproveitar token renovado
-      if (s.modo !== 'real') { porArea[area] = simulado(area, dia); continue; }
-      let med;
-      if (ehHoje) med = await tempoReal(area);
-      else { const [v, nv] = await verificada(atual, area, dia); usar(nv); med = v; }
-      const [p, np] = await programada(atual, area, dia); usar(np);
-      porArea[area] = juntar(med, p);
+      if (s.modo !== 'real') { porArea[area] = simulado(area, dia); fontes.add('simulada'); continue; }
+      const meias = await quieto(() => aberta.verificada(area, dia), `verificada aberta ${area}`);
+      let med = null;
+      if (ehHoje) {
+        const tr = await quieto(() => tempoReal(area), `tempo real ${area}`);
+        if (tr?.length) {
+          med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
+          fontes.add('tempo_real');
+        }
+      }
+      if (!med && meias) { med = meias; fontes.add('verificada'); }
+      if (!med) { med = await integra(x => verificadaIntegra(x, area, dia)); fontes.add('verificada'); }
+      const prog = await quieto(() => integra(x => programadaIntegra(x, area, dia)), `cargap ${area}`)
+        ?? await aberta.programada(area, dia);
+      porArea[area] = juntar(med, prog);
     }
     const areas = Object.keys(porArea);
-    const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: s.modo !== 'real', regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
+    const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : [...fontes][0];
+    const mmgdOk = Object.values(porArea).every(sr => sr.some(p => p.mmgd != null));
+    const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: mmgdOk, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
     if (separado) {   // uma série por área (painel com os três gráficos)
       const por = {};
       for (const a of areas) por[a] = { nome: REGIOES[a]?.nome || a, ...resumo(porArea[a]) };

@@ -3,6 +3,7 @@ const num = n => Math.round(n).toLocaleString('pt-BR');
 const num1 = n => n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const fmt = n => n == null ? '–' : num1(n) + ' MW';
 const fmtS = n => n == null ? '–' : (n > 0 ? '+' : '') + num1(n) + ' MW';
+const ZOOM_MIN = 5 * 60e3;   // menor janela do zoom: 5 minutos
 const hora = t => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 const hoje = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);   // dia em Brasília
 const somaDias = (dia, k) => new Date(new Date(dia + 'T12:00:00Z').getTime() + k * 864e5).toISOString().slice(0, 10);
@@ -215,7 +216,7 @@ function desenharGer(d) {
   const serie = k => (k === 'carga' ? d.carga : d.fontes?.[k]) || [];
   g.data.datasets.forEach(ds => { ds.data = serie(ds.$chave).map(([x, y]) => ({ x, y })); ds.hidden = ds.$chave !== 'carga' && !ds.data.length; });
   const x = g.options.scales.x;
-  if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: 1800e3 };
+  if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: ZOOM_MIN };
   if (!(g.isZoomedOrPanned && g.isZoomedOrPanned())) { x.min = ini; x.max = ini + 864e5; }
   g.update('none');
 
@@ -282,7 +283,7 @@ function graficoCruz() {
   p.options.scales.y.grace = '10%';
   p.options.scales.y.ticks.callback = v => v.toLocaleString('pt-BR') + '%';
   p.options.plugins.tooltip.callbacks.label = i => ` ${i.dataset.label}: ${pct1(i.parsed.y)}`;
-  for (const c of [g, p]) c.options.plugins.zoom.limits.x.minRange = 2 * 3600e3;
+  for (const c of [g, p]) c.options.plugins.zoom.limits.x.minRange = ZOOM_MIN;
   graficos.CZG = g; graficos.CZP = p;
   return [g, p];
 }
@@ -292,7 +293,8 @@ function desenharCruz(ger, car) {
   const ini = new Date(hoje() + 'T00:00:00-03:00').getTime();
   const fontes = Object.fromEntries(FONTES.map(f => [f.chave, porMinuto(ger.fontes?.[f.chave])]));
   const cargaN = porMinuto(ger.carga);
-  const carga3 = porMinuto((car.serie || []).filter(x => x.medida != null).map(x => [Date.parse(x.instante), x.medida]));
+  // carga global (com MMGD), a mesma base da carga do Norte; sem ela, a medida
+  const carga3 = porMinuto((car.serie || []).filter(x => (x.com_mmgd ?? x.medida) != null).map(x => [Date.parse(x.instante), x.com_mmgd ?? x.medida]));
   // minutos em que há geração, carga Norte e carga dos três estados
   const presentes = FONTES.filter(f => fontes[f.chave].size);
   const ts = [...cargaN.keys()].filter(t => carga3.has(t) && presentes.every(f => fontes[f.chave].has(t))).sort((a, b) => a - b);
@@ -307,7 +309,7 @@ function desenharCruz(ger, car) {
   p.data.datasets[0].data = ts.map(t => ({ x: t, y: carga3.get(t) / cargaN.get(t) * 100 }));
   p.data.datasets[1].data = ter.size ? ts.map(t => ({ x: t, y: ter.get(t) / carga3.get(t) * 100 })) : [];
   for (const c of [g, p]) {
-    if (c.options.plugins?.zoom) c.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: 2 * 3600e3 };
+    if (c.options.plugins?.zoom) c.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: ZOOM_MIN };
     if (!(c.isZoomedOrPanned && c.isZoomedOrPanned())) { c.options.scales.x.min = ini; c.options.scales.x.max = ini + 864e5; }
     c.update('none');
   }
@@ -333,7 +335,7 @@ function desenharCruz(ger, car) {
   const c3 = carga3.get(t), cn = cargaN.get(t), gt = total(t), tt = ter.get(t);
   const pico = ts.reduce((a, b) => carga3.get(b) > carga3.get(a) ? b : a, ts[0]);
   const saldoPico = total(pico) - cargaN.get(pico);
-  card('Carga AM + AP + RR', fmt(c3), 'carga medida', '#8a7fbf');
+  card('Carga AM + AP + RR', fmt(c3), 'carga com MMGD', '#8a7fbf');
   card('Participação no Norte', pct1(c3 / cn * 100), `resto do Norte: ${fmt(cn - c3)}`);
   card('Cobertura térmica', tt != null ? pct1(tt / c3 * 100) : '–', tt != null ? `térmica Norte: ${fmt(tt)}` : 'sem térmica', '#e25839');
   card('Saldo Norte', fmtS(gt - cn), gt >= cn ? 'Norte exporta' : 'Norte importa');
@@ -491,10 +493,10 @@ function criarGrafico(canvas, cod) {
       layout: { padding: { top: 4, right: 6 } },
       scales: {
         x: { type: 'linear', ticks: { color: mut, callback: v => hora(v), maxRotation: 0, autoSkip: true }, grid: { display: false }, border: { color: borda },
-             afterBuildTicks: ax => {   // marcas em horas cheias, espaçadas conforme o zoom
+             afterBuildTicks: ax => {   // marcas em horários redondos, de 1 min a 6 h conforme o zoom
                const vis = ax.max - ax.min, larg = ax.width || 300;
-               const passos = [0.5, 1, 2, 3, 6].map(h => h * 3600e3);
-               const passo = passos.find(p => vis / p <= Math.max(3, Math.floor(larg / 70))) || 6 * 3600e3;
+               const passos = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360].map(m => m * 60e3);
+               const passo = passos.find(p => vis / p <= Math.max(3, Math.floor(larg / 55))) || 6 * 3600e3;
                const base = new Date(`${$('dia').value}T00:00:00-03:00`).getTime() || 0, t = [];
                for (let v = base + Math.ceil((ax.min - base) / passo) * passo; v <= ax.max; v += passo) t.push({ value: v });
                ax.ticks = t;
@@ -519,7 +521,7 @@ function criarGrafico(canvas, cod) {
           },
         },
         zoom: {
-          limits: { x: { minRange: 3600e3 } },
+          limits: { x: { minRange: ZOOM_MIN } },
           zoom: { drag: { enabled: true, threshold: 10, backgroundColor: 'rgba(18,132,138,.12)', borderColor: 'rgba(18,132,138,.6)', borderWidth: 1 },
                   wheel: { enabled: true, modifierKey: 'ctrl' }, pinch: { enabled: true }, mode: 'x',
                   onZoomComplete: ({ chart }) => sincronizar(chart) },
@@ -700,7 +702,7 @@ function desenhar(cod, d) {
   if (!isNaN(ini)) {
     const novoDia = g.$ini !== undefined && g.$ini !== ini;
     g.$ini = ini;
-    if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: 3600e3 };
+    if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: ZOOM_MIN };
     const z = g.isZoomedOrPanned && g.isZoomedOrPanned() && !novoDia;
     // ao trocar de dia, o plugin de zoom restaura os limites que guardou (os do dia anterior) e troca o
     // objeto de opções do eixo; por isso o eixo é lido de novo depois do reset e o dia é aplicado na sequência
@@ -719,12 +721,12 @@ function desenhar(cod, d) {
     d_mmgd: u && u.com_mmgd != null ? fmtS(u.com_mmgd - u.medida) : '–',
   };
   for (const [k, t] of Object.entries(v)) el.querySelector(`[data-m="${k}"]`).textContent = t;
-  const fonte = { tempo_real: 'carga medida em tempo real (ONS, minuto a minuto)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
+  const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) com a MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
   const partes = [];
   if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);
   else partes.push('Sem dado medido neste dia.');
   if (dv) partes.push(`Δ da meia hora encerrada às ${hora(dv.instante)}.`);
-  if (d.mmgd_disponivel === false) partes.push('MMGD: aguardando o DESSEM.');
+  if (d.mmgd_disponivel === false) partes.push('MMGD indisponível no momento.');
   el.querySelector('.ref').textContent = partes.join(' ');
 }
 
