@@ -4,6 +4,19 @@ const { json } = require('./_lib/http');
 const { REGIOES, PADRAO } = require('./_lib/regioes');
 const { baixar, pontos, CARGA_TR } = require('./_lib/temporeal');
 const aberta = require('./_lib/cargaaberta');
+const dados = require('./_lib/dados');
+
+// Histórico minuto a minuto: o ONS só publica o tempo real de HOJE. A cada consulta de hoje (no máximo a
+// cada 5 min por área nesta instância) e no cron diário (api/cron/carga.js) o painel guarda os minutos no
+// Supabase; nos dias anteriores, usa esse histórico quando existe.
+const salvoEm = new Map();
+async function guardar(area, dia, tr, forcar = false) {
+  const k = area + dia;
+  if (!forcar && Date.now() - (salvoEm.get(k) || 0) < 300e3) return;
+  salvoEm.set(k, Date.now());
+  try { await dados.salvarMinutos(area, dia, tr.map(({ t, v }) => [t, v])); }
+  catch (e) { salvoEm.delete(k); console.warn('histórico minuto a minuto não salvo:', area, dia, e.message); }
+}
 
 const PERFIL = { AM: 1900, AP: 330, RR: 260, N: 7800 };
 const MMGD_PICO = { AM: 90, AP: 45, RR: 40, N: 900 };   // só para a demonstração (MW no meio-dia)
@@ -172,8 +185,19 @@ module.exports = async (req, res) => {
       if (ehHoje) {
         const tr = await quieto(() => tempoReal(area), `tempo real ${area}`);
         if (tr?.length) {
+          await guardar(area, dia, tr);
           med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
           fontes.add('tempo_real');
+        }
+      }
+      if (!ehHoje) {   // dia anterior: minuto a minuto salvo pelo painel, completado pela meia hora onde faltar
+        const salvos = await quieto(() => dados.lerMinutos(area, dia), `histórico ${area}`);
+        if (salvos?.length >= 30) {
+          const tr = salvos.map(([t, v]) => ({ t, v }));
+          const ini = tr[0].t, fim = tr.at(-1).t;
+          med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
+          if (meias) med = juntar(med, meias.filter(p => { const x = Date.parse(p.instante); return x < ini || x - 1800e3 > fim; }));
+          fontes.add('historico');
         }
       }
       if (!med && meias) { med = meias; fontes.add('verificada'); }
@@ -183,7 +207,7 @@ module.exports = async (req, res) => {
       porArea[area] = juntar(med, prog);
     }
     const areas = Object.keys(porArea);
-    const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : [...fontes][0];
+    const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : fontes.has('historico') ? 'historico' : [...fontes][0];
     const mmgdOk = Object.values(porArea).every(sr => sr.some(p => p.mmgd != null));
     const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: mmgdOk, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
     if (separado) {   // uma série por área (painel com os três gráficos)
@@ -201,3 +225,6 @@ module.exports = async (req, res) => {
     json(res, e.status === 503 ? 503 : 502, { erro: e.status === 401 ? 'O ONS recusou o acesso da conta de serviço. Tente de novo em instantes.' : e.message, modo: s.modo });
   }
 };
+
+module.exports.guardar = guardar;
+module.exports.tempoReal = tempoReal;

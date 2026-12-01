@@ -721,7 +721,7 @@ function desenhar(cod, d) {
     d_mmgd: u && u.com_mmgd != null ? fmtS(u.com_mmgd - u.medida) : '–',
   };
   for (const [k, t] of Object.entries(v)) el.querySelector(`[data-m="${k}"]`).textContent = t;
-  const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) e MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
+  const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) e MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', historico: 'carga minuto a minuto guardada pelo painel (tempo real do ONS) e MMGD verificada da meia hora', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
   const partes = [];
   if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);
   else partes.push('Sem dado medido neste dia.');

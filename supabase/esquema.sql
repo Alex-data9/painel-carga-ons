@@ -43,3 +43,15 @@ alter table public.painel_codigos enable row level security;
 alter table public.painel_envios enable row level security;
 alter table public.painel_log enable row level security;
 revoke all on public.painel_usuarios, public.painel_regras, public.painel_codigos, public.painel_envios, public.painel_log from anon, authenticated;
+
+-- Histórico da carga em tempo real (minuto a minuto). O ONS só publica o dia de hoje; o painel guarda
+-- cada dia aqui para que os dias anteriores também apareçam minuto a minuto. pontos = [[epoch ms, MW], ...]
+create table if not exists public.painel_carga_minuto (
+  area text not null,
+  dia date not null,
+  pontos jsonb not null default '[]'::jsonb,
+  atualizado timestamptz not null default now(),
+  primary key (area, dia)
+);
+alter table public.painel_carga_minuto enable row level security;
+revoke all on public.painel_carga_minuto from anon, authenticated;
