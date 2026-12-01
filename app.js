@@ -23,7 +23,7 @@ const grupo = c => c === 'GER' ? 'ger' : c.startsWith('CZ') ? 'cruz' : 'carga'; 
 const pct1 = n => n == null || !isFinite(n) ? '–' : n.toFixed(1).replace('.', ',') + '%';
 const CURVAS = [
   { chave: 'medida', rotulo: 'Carga medida' },
-  { chave: 'com_mmgd', rotulo: 'Carga com MMGD' },
+  { chave: 'com_mmgd', rotulo: 'Carga sem MMGD' },   // campo com_mmgd = carga global (linha alta)
   { chave: 'prevista', rotulo: 'Carga programada' },
 ];
 
@@ -293,7 +293,7 @@ function desenharCruz(ger, car) {
   const ini = new Date(hoje() + 'T00:00:00-03:00').getTime();
   const fontes = Object.fromEntries(FONTES.map(f => [f.chave, porMinuto(ger.fontes?.[f.chave])]));
   const cargaN = porMinuto(ger.carga);
-  // carga global (com MMGD), a mesma base da carga do Norte; sem ela, a medida
+  // carga global (rotulada "sem MMGD"), a mesma base da carga do Norte; sem ela, a medida
   const carga3 = porMinuto((car.serie || []).filter(x => (x.com_mmgd ?? x.medida) != null).map(x => [Date.parse(x.instante), x.com_mmgd ?? x.medida]));
   // minutos em que há geração, carga Norte e carga dos três estados
   const presentes = FONTES.filter(f => fontes[f.chave].size);
@@ -335,7 +335,7 @@ function desenharCruz(ger, car) {
   const c3 = carga3.get(t), cn = cargaN.get(t), gt = total(t), tt = ter.get(t);
   const pico = ts.reduce((a, b) => carga3.get(b) > carga3.get(a) ? b : a, ts[0]);
   const saldoPico = total(pico) - cargaN.get(pico);
-  card('Carga AM + AP + RR', fmt(c3), 'carga com MMGD', '#8a7fbf');
+  card('Carga AM + AP + RR', fmt(c3), 'carga sem MMGD', '#8a7fbf');
   card('Participação no Norte', pct1(c3 / cn * 100), `resto do Norte: ${fmt(cn - c3)}`);
   card('Cobertura térmica', tt != null ? pct1(tt / c3 * 100) : '–', tt != null ? `térmica Norte: ${fmt(tt)}` : 'sem térmica', '#e25839');
   card('Saldo Norte', fmtS(gt - cn), gt >= cn ? 'Norte exporta' : 'Norte importa');
@@ -484,7 +484,7 @@ function criarGrafico(canvas, cod) {
     type: 'line',
     data: { datasets: [
       { label: 'Carga medida', data: [], borderColor: tinta, backgroundColor: tinta, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
-      { label: 'Carga com MMGD', data: [], borderColor: mmgd, backgroundColor: mmgd + '2e', fill: { target: 0, above: mmgd + '2e', below: 'transparent' }, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: 'Carga sem MMGD', data: [], borderColor: mmgd, backgroundColor: mmgd + '2e', fill: { target: 0, above: mmgd + '2e', below: 'transparent' }, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
       { label: 'Carga programada', data: [], borderColor: prev, backgroundColor: prev, borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
     ]},
     options: {
@@ -516,7 +516,7 @@ function criarGrafico(canvas, cod) {
             footer: i => {
               if (SOLOS.includes(i[0]?.chart?.$area)) return '';
               const m = i.find(x => x.datasetIndex === 0), c = i.find(x => x.datasetIndex === 1);
-              return m && c && m.parsed.x === c.parsed.x ? `Δ com MMGD − medida: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
+              return m && c && m.parsed.x === c.parsed.x ? `Δ sem MMGD − medida: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
             },
           },
         },
@@ -721,7 +721,7 @@ function desenhar(cod, d) {
     d_mmgd: u && u.com_mmgd != null ? fmtS(u.com_mmgd - u.medida) : '–',
   };
   for (const [k, t] of Object.entries(v)) el.querySelector(`[data-m="${k}"]`).textContent = t;
-  const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) com a MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
+  const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) e MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
   const partes = [];
   if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);
   else partes.push('Sem dado medido neste dia.');

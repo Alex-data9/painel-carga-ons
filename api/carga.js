@@ -38,6 +38,8 @@ function simulado(area, dia) {
 
 const n = v => (v == null || v === '' || isNaN(+v)) ? null : +v;
 
+// Nomes: o campo com_mmgd é a carga global (val_cargaglobal), mostrada na tela como "Carga sem MMGD"
+// (carga total, sem o abatimento da geração distribuída); medida = carga líquida de MMGD (linha de baixo).
 // Fontes (modo real):
 // - Carga verificada com MMGD: API pública dos Dados Abertos do ONS (cargaaberta.js), meia hora,
 //   atualizada ao longo do dia: val_cargaglobal (com MMGD), val_cargaglobalsmmgd (sem MMGD), val_cargammgd.
