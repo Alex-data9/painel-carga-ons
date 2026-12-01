@@ -16,10 +16,13 @@ module.exports = async (req, res) => {
   try {
     const c = await dados.lerCodigo(email);
     if (!c || c.expira < Date.now()) { if (c) await dados.apagarCodigo(email); return json(res, 400, { erro: 'Código expirado ou já usado. Peça um novo.' }); }
+    if (c.tentativas >= MAX_TENTATIVAS) { await dados.apagarCodigo(email); return json(res, 400, { erro: 'Código expirado ou já usado. Peça um novo.' }); }
+    // conta a tentativa ANTES de conferir, de forma atômica: pedidos em paralelo não ganham tentativas extras
+    if (!(await dados.consumirTentativa(email, c.tentativas))) return json(res, 429, { erro: 'Muitas tentativas ao mesmo tempo. Tente de novo.' });
     const certo = crypto.timingSafeEqual(Buffer.from(c.hash, 'hex'), Buffer.from(hashCodigo(email, codigo), 'hex'));
     if (!certo) {
       const n = c.tentativas + 1;
-      if (n >= MAX_TENTATIVAS) await dados.apagarCodigo(email); else await dados.errouCodigo(email, n);
+      if (n >= MAX_TENTATIVAS) await dados.apagarCodigo(email);
       await registrar(req, email, 'codigo_errado', `tentativa ${n}`);
       return json(res, 401, { erro: n >= MAX_TENTATIVAS ? 'Código errado muitas vezes. Peça um novo.' : `Código incorreto. Restam ${MAX_TENTATIVAS - n} tentativas.` });
     }

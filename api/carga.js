@@ -10,11 +10,29 @@ const dados = require('./_lib/dados');
 // cada 5 min por área nesta instância) e no cron diário (api/cron/carga.js) o painel guarda os minutos no
 // Supabase; nos dias anteriores, usa esse histórico quando existe.
 const salvoEm = new Map();
+
+// Dependências opcionais (Integra e histórico no Supabase) têm fonte alternativa. Para uma falha delas não
+// travar cada consulta (o Integra pode levar 25 s até desistir) nem repetir o login recusado a cada minuto
+// (risco de bloquear a conta do ONS), cada uma tem limite de tempo e fica em pausa por alguns minutos
+// depois de falhar (por instância da função).
+const pausa = { integra: 0, historico: 0 };
+const PAUSA_MS = { integra: 10 * 60e3, integraRecusado: 30 * 60e3, historico: 5 * 60e3 };
+const LIMITE_MS = { integra: 8000, historico: 4000 };
+function comLimite(p, ms, rotulo) {
+  let timer;
+  return Promise.race([p, new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`${rotulo}: tempo esgotado (${ms / 1000} s)`), { status: 504 })), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+async function historico(f) {
+  if (Date.now() < pausa.historico) throw new Error('histórico em pausa após falha recente');
+  try { return await comLimite(f(), LIMITE_MS.historico, 'histórico'); }
+  catch (e) { pausa.historico = Date.now() + PAUSA_MS.historico; throw e; }
+}
 async function guardar(area, dia, tr, forcar = false) {
   const k = area + dia;
   if (!forcar && Date.now() - (salvoEm.get(k) || 0) < 300e3) return;
   salvoEm.set(k, Date.now());
-  try { await dados.salvarMinutos(area, dia, tr.map(({ t, v }) => [t, v])); }
+  try { await historico(() => dados.salvarMinutos(area, dia, tr.map(({ t, v }) => [t, v]))); }
   catch (e) { salvoEm.delete(k); console.warn('histórico minuto a minuto não salvo:', area, dia, e.message); }
 }
 
@@ -84,7 +102,7 @@ async function programadaIntegra(s, area, dia) {
   return [out, nova];
 }
 async function tempoReal(area) {
-  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ t, v }));
+  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t);
 }
 // minuto a minuto: com MMGD = tempo real; MMGD = a da meia hora (fim t) que contém o minuto
 function combinarMinuto(tr, meias) {
@@ -170,13 +188,20 @@ module.exports = async (req, res) => {
     const fontes = new Set();
     let atual = null, semIntegra = false;   // conta de serviço do ONS: só autentica se precisar
     const integra = async f => {
-      if (semIntegra) throw new Error('Integra indisponível');
+      if (semIntegra || Date.now() < pausa.integra) throw new Error('Integra indisponível ou em pausa após falha recente');
       try {
-        atual ||= await ons.sessaoServico();
-        const [r, nova] = await f(atual);
-        if (nova) { atual = nova; ons.atualizarServico(nova); }
-        return r;
-      } catch (e) { if (e.status === 401) ons.esquecerServico(); semIntegra = true; throw e; }
+        return await comLimite((async () => {
+          atual ||= await ons.sessaoServico();
+          const [r, nova] = await f(atual);
+          if (nova) { atual = nova; ons.atualizarServico(nova); }
+          return r;
+        })(), LIMITE_MS.integra, 'Integra');
+      } catch (e) {
+        if (e.status === 401) ons.esquecerServico();
+        semIntegra = true;
+        pausa.integra = Date.now() + (e.status === 401 || e.status === 503 ? PAUSA_MS.integraRecusado : PAUSA_MS.integra);
+        throw e;
+      }
     };
     for (const area of REGIOES[regiao].areas) {   // sequencial para reaproveitar token renovado
       if (s.modo !== 'real') { porArea[area] = simulado(area, dia); fontes.add('simulada'); continue; }
@@ -191,7 +216,7 @@ module.exports = async (req, res) => {
         }
       }
       if (!ehHoje) {   // dia anterior: minuto a minuto salvo pelo painel, completado pela meia hora onde faltar
-        const salvos = await quieto(() => dados.lerMinutos(area, dia), `histórico ${area}`);
+        const salvos = await quieto(() => historico(() => dados.lerMinutos(area, dia)), `histórico ${area}`);
         if (salvos?.length >= 30) {
           const tr = salvos.map(([t, v]) => ({ t, v }));
           const ini = tr[0].t, fim = tr.at(-1).t;

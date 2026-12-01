@@ -52,6 +52,11 @@ const supabase = {
   async salvarCodigo(email, hash, expira) { return upsert('painel_codigos', { email, hash, tentativas: 0, expira: new Date(expira).toISOString() }); },
   async lerCodigo(email) { const c = (await rest('GET', `painel_codigos?select=hash,tentativas,expira&email=${eq(email)}`))[0]; return c ? { ...c, expira: Date.parse(c.expira) } : null; },
   async errouCodigo(email, tentativas) { return rest('PATCH', `painel_codigos?email=${eq(email)}`, { tentativas }, { Prefer: 'return=minimal' }); },
+  // reserva a tentativa n+1 só se ninguém mudou o contador (evita várias tentativas em paralelo)
+  async consumirTentativa(email, n) {
+    const r = await rest('PATCH', `painel_codigos?email=${eq(email)}&tentativas=eq.${Number(n)}`, { tentativas: Number(n) + 1 }, { Prefer: 'return=representation' });
+    return Array.isArray(r) && r.length === 1;
+  },
   async apagarCodigo(email) { return rest('DELETE', `painel_codigos?email=${eq(email)}`); },
   async usuario(email) { return (await rest('GET', `painel_usuarios?select=*&email=${eq(email)}`))[0] || null; },
   async salvarUsuario(u) { return upsert('painel_usuarios', u); },
@@ -76,6 +81,7 @@ const local = {
   async salvarCodigo(email, hash, expira) { M.codigos.set(email, { hash, tentativas: 0, expira }); },
   async lerCodigo(email) { const c = M.codigos.get(email); return c ? { ...c } : null; },
   async errouCodigo(email, tentativas) { const c = M.codigos.get(email); if (c) c.tentativas = tentativas; },
+  async consumirTentativa(email, n) { const c = M.codigos.get(email); if (!c || c.tentativas !== n) return false; c.tentativas = n + 1; return true; },
   async apagarCodigo(email) { M.codigos.delete(email); },
   async usuario(email) { return M.usuarios.has(email) ? { ...M.usuarios.get(email) } : null; },
   async salvarUsuario(u) { M.usuarios.set(u.email, { ...u }); },
