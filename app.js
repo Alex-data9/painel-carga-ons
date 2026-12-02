@@ -14,10 +14,20 @@ const AREAS = {
   AP: { nome: 'Amapá', cor: '#6f9a00' },
   RR: { nome: 'Roraima', cor: '#e25839' },
   SOMA: { nome: 'Amazonas + Amapá + Roraima', cod: 'Soma AM + AP + RR', cor: '#0a585c' },
+  DUPLA: { nome: '', cod: '', cor: '#3f7fa6' },   // soma de duas áreas à escolha (abaixo da soma dos três)
   GER: { nome: 'Geração Norte', cod: 'Geração Norte', cor: '#ffb500' },
   CZG: { nome: 'Cruzamento', cod: 'Cruzamento (MW)', cor: '#8a7fbf' },
   CZP: { nome: 'Indicadores', cod: 'Indicadores (%)', cor: '#8a7fbf' },
 };
+// combinações de duas áreas do gráfico personalizado (visão Soma)
+const PARES = { AM_RR: ['AM', 'RR'], AM_AP: ['AM', 'AP'], AP_RR: ['AP', 'RR'] };
+let par = 'AM_RR';
+function definirPar(p) {
+  par = PARES[p] ? p : 'AM_RR';
+  const [a, b] = PARES[par];
+  Object.assign(AREAS.DUPLA, { nome: `${AREAS[a].nome} + ${AREAS[b].nome}`, cod: `Soma ${a} + ${b}` });
+}
+definirPar(lido('par'));
 const SOLOS = ['GER', 'CZG', 'CZP'];   // gráficos fora da aba Carga (não são recriados por montarPaineis)
 const grupo = c => c === 'GER' ? 'ger' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
 const pct1 = n => n == null || !isFinite(n) ? '–' : n.toFixed(1).replace('.', ',') + '%';
@@ -402,8 +412,8 @@ function montarPaineis() {
   limparMedicao();
   const box = $('paineis');
   box.textContent = '';
-  const codigos = visao === 'soma' ? ['SOMA'] : visao === 'areas' ? ['AM', 'AP', 'RR'] : [visao];
-  box.classList.toggle('um', codigos.length === 1);
+  const codigos = visao === 'soma' ? ['SOMA', 'DUPLA'] : visao === 'areas' ? ['AM', 'AP', 'RR'] : [visao];
+  box.classList.toggle('um', codigos.length < 3);
   for (const cod of codigos) {
     const a = AREAS[cod];
     const el = $('tplPainel').content.firstElementChild.cloneNode(true);
@@ -413,7 +423,8 @@ function montarPaineis() {
     el.querySelector('.area-cod').textContent = a.cod || cod;
     el.querySelector('canvas').setAttribute('aria-label', `Gráfico da carga de ${a.nome} ao longo do dia, em MW`);
     const foco = el.querySelector('.ab-foco');
-    if (cod === 'SOMA') foco.hidden = true;
+    if (cod === 'SOMA' || cod === 'DUPLA') foco.hidden = true;
+    if (cod === 'DUPLA') el.querySelector('.area-top > div').append(seletorPar(el));
     else if (visao === cod) { foco.querySelector('span').textContent = 'Ver os três'; foco.onclick = () => mudarVisao('areas'); }
     else { foco.onclick = () => mudarVisao(cod); }
     el.querySelector('.ab-rec').onclick = () => { recolherPainel(el, !el.classList.contains('recolhido')); atualizarRecTodos(); };
@@ -427,6 +438,26 @@ function montarPaineis() {
     graficos[cod] = criarGrafico(el.querySelector('canvas'), cod);
   }
   atualizarRecTodos();
+}
+
+// seletor da combinação de duas áreas (só no gráfico personalizado)
+function seletorPar(el) {
+  const f = document.createElement('fieldset');
+  f.className = 'seg seg-par';
+  const lg = document.createElement('legend'); lg.className = 'sr'; lg.textContent = 'Combinação de duas áreas'; f.append(lg);
+  for (const [k, [a, b]] of Object.entries(PARES)) {
+    const i = document.createElement('input'); i.type = 'radio'; i.name = 'par'; i.id = 'par-' + k; i.value = k; i.checked = k === par;
+    const l = document.createElement('label'); l.htmlFor = i.id; l.textContent = `${a} + ${b}`;
+    i.onchange = () => {
+      definirPar(k); lembrar('par', k);
+      el.querySelector('.area-nome').textContent = AREAS.DUPLA.nome;
+      el.querySelector('.area-cod').textContent = AREAS.DUPLA.cod;
+      el.querySelector('canvas').setAttribute('aria-label', `Gráfico da carga de ${AREAS.DUPLA.nome} ao longo do dia, em MW`);
+      limparMedicao(); atualizar();
+    };
+    f.append(i, l);
+  }
+  return f;
 }
 
 function mudarVisao(v) {
@@ -672,10 +703,12 @@ async function atualizar() {
     }
     const reg = ['AM', 'AP', 'RR'].includes(visao) ? visao : 'AM_AP_RR';
     const q = `regiao=${reg}&dia=${$('dia').value}` + (visao === 'areas' ? '&separado=1' : '');
-    const r = await fetch('/api/carga?' + q, { credentials: 'same-origin' });
-    const d = await r.json().catch(() => ({}));
-    if (r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || 'Sessão expirada. Entre de novo.'); }
+    const pede = url => fetch(url, { credentials: 'same-origin' }).then(async r => ({ r, d: await r.json().catch(() => ({})) }));
+    const [{ r, d }, dupla] = await Promise.all([pede('/api/carga?' + q), visao === 'soma' ? pede(`/api/carga?regiao=${par}&dia=${$('dia').value}`) : null]);
+    if (r.status === 401 || dupla?.r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || dupla?.d.erro || 'Sessão expirada. Entre de novo.'); }
     if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
+    if (dupla && !dupla.r.ok) throw new Error(dupla.d.erro || `HTTP ${dupla.r.status}`);
+    if (dupla) desenhar('DUPLA', dupla.d);
     if (d.por_area) for (const [cod, x] of Object.entries(d.por_area)) desenhar(cod, { ...x, fonte_medida: d.fonte_medida, mmgd_disponivel: d.mmgd_disponivel });
     else desenhar(visao === 'soma' ? 'SOMA' : visao, d);
     $('erro').hidden = true;

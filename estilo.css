@@ -394,3 +394,7 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* seletor da combinação de duas áreas (gráfico personalizado da visão Soma) */
+.seg-par { display: flex; width: fit-content; margin-top: 8px; }
+.seg-par label { font-size: 13px; }

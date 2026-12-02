@@ -23,7 +23,7 @@ Sem login: botão "Ver demonstração" mostra dados SIMULADOS (desligue com `DEM
 - Banco: Supabase. Tabelas `painel_usuarios`, `painel_regras`, `painel_codigos`, `painel_envios`, `painel_log` com RLS ligado e sem políticas: a chave pública não lê nada; só o servidor, com `SUPABASE_SERVICE_ROLE_KEY`. Esquema em `supabase/esquema.sql`.
 
 ## Painel
-- Três gráficos lado a lado (Amazonas, Amapá, Roraima), um estado em foco (botão Focar ou seletor) ou a soma AM + AP + RR.
+- Três gráficos lado a lado (Amazonas, Amapá, Roraima), um estado em foco (botão Focar ou seletor) ou a soma AM + AP + RR. Na visão Soma, abaixo do gráfico dos três, há um gráfico personalizado com a soma de duas áreas à escolha (AM + RR, AM + AP ou AP + RR; padrão AM + RR, a escolha fica salva no navegador), com os mesmos cartões e curvas. `GET /api/carga?regiao=AM_RR|AM_AP|AP_RR` devolve essas somas.
 - Botão Recolher em cada estado (e "Recolher todas as informações") esconde os cartões e deixa só o gráfico; a escolha fica salva no navegador.
 - Curvas do gráfico:
   - **Carga sem MMGD** (linha mais alta): a carga total dos consumidores, como se não houvesse geração distribuída (solar em telhados etc.). No ONS é a `val_cargaglobal`.

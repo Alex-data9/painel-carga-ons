@@ -2,6 +2,9 @@
 // (Carga Verificada / Carga Programada): AM, AP e RR são "áreas geoelétricas".
 const REGIOES = {
   AM_AP_RR: { nome: 'Amazonas + Amapá + Roraima (soma)', areas: ['AM', 'AP', 'RR'] },
+  AM_RR: { nome: 'Amazonas + Roraima (soma)', areas: ['AM', 'RR'] },
+  AM_AP: { nome: 'Amazonas + Amapá (soma)', areas: ['AM', 'AP'] },
+  AP_RR: { nome: 'Amapá + Roraima (soma)', areas: ['AP', 'RR'] },
   AM: { nome: 'Amazonas', areas: ['AM'] },
   AP: { nome: 'Amapá', areas: ['AP'] },
   RR: { nome: 'Roraima', areas: ['RR'] },
