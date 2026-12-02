@@ -55,3 +55,13 @@ create table if not exists public.painel_carga_minuto (
 );
 alter table public.painel_carga_minuto enable row level security;
 revoke all on public.painel_carga_minuto from anon, authenticated;
+
+-- Programação Diária do ONS resumida para AM, AP e RR (geração programada por usina e MMGD programada
+-- por estado, 48 meias horas). Um registro por dia; preenchido pela rotina diária ou na primeira consulta.
+create table if not exists public.painel_programacao (
+  dia date primary key,
+  dados jsonb not null,
+  atualizado timestamptz not null default now()
+);
+alter table public.painel_programacao enable row level security;
+revoke all on public.painel_programacao from anon, authenticated;

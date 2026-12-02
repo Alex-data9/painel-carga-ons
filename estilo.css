@@ -318,7 +318,8 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 }
 .aba:hover { color: var(--tinta); }
 .aba[aria-selected="true"] { color: var(--tinta); border-bottom-color: var(--ambar); }
-.conteudo:not([data-aba="carga"]) [data-so="carga"], .conteudo:not([data-aba="ger"]) [data-so="ger"], .conteudo:not([data-aba="cruz"]) [data-so="cruz"], .conteudo:not([data-aba="adm"]) [data-so="adm"] { display: none !important; }
+/* data-so lista as abas em que o elemento aparece (ex.: "carga prog") */
+.conteudo[data-aba="carga"] [data-so]:not([data-so~="carga"]), .conteudo[data-aba="ger"] [data-so]:not([data-so~="ger"]), .conteudo[data-aba="cruz"] [data-so]:not([data-so~="cruz"]), .conteudo[data-aba="adm"] [data-so]:not([data-so~="adm"]), .conteudo[data-aba="prog"] [data-so]:not([data-so~="prog"]) { display: none !important; }
 .conteudo[data-aba="adm"] .medicao, .conteudo[data-aba="adm"] .campo-inline, .conteudo[data-aba="adm"] .status .regs { display: none; }
 
 /* Login por código */
@@ -398,3 +399,10 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 /* seletor da combinação de duas áreas (gráfico personalizado da visão Soma) */
 .seg-par { display: flex; width: fit-content; margin-top: 8px; }
 .seg-par label { font-size: 13px; }
+
+/* aba Programação */
+#secProg .cartao { padding: 16px 18px; }
+#secProg .cartao h2 { margin: 0 0 4px; font-size: 16px; }
+.tabela th.num { text-align: right; }
+.tabela td.num { text-align: right; white-space: nowrap; }
+.tabela td .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }

@@ -5,6 +5,7 @@ const { REGIOES, PADRAO } = require('./_lib/regioes');
 const { baixar, pontos, CARGA_TR } = require('./_lib/temporeal');
 const aberta = require('./_lib/cargaaberta');
 const dados = require('./_lib/dados');
+const { programacao, fimPatamar, ESTADOS: ESTADOS_PROG } = require('./_lib/programacao');
 
 // Histórico minuto a minuto: o ONS só publica o tempo real de HOJE. A cada consulta de hoje (no máximo a
 // cada 5 min por área nesta instância) e no cron diário (api/cron/carga.js) o painel guarda os minutos no
@@ -55,7 +56,8 @@ function simulado(area, dia) {
     const t = inicio + i * 30 * 60e3, h = i / 2;
     const forma = 0.8 + 0.12 * Math.sin((h - 9) / 24 * 2 * Math.PI) + 0.07 * Math.exp(-((h - 15) ** 2) / 8);
     const prev = base * forma;
-    const p = { instante: new Date(t).toISOString(), prevista: r1(prev) };
+    const solP = h - 0.25 > 6 && h - 0.25 < 18 ? Math.sin((h - 0.25 - 6) / 12 * Math.PI) ** 1.5 : 0;
+    const p = { instante: new Date(t).toISOString(), prevista: r1(prev), mmgd_prog: r1((MMGD_PICO[area] || 20) * solP * 0.95) };
     if (t <= agora) {
       const sol = h > 6 && h < 18 ? Math.sin((h - 6) / 12 * Math.PI) ** 1.5 : 0;
       const mmgd = (MMGD_PICO[area] || 20) * sol * (0.85 + rnd() * 0.3);
@@ -125,7 +127,7 @@ function juntar(...listas) {
 
 // Soma séries de várias áreas por instante. Um campo só entra na soma
 // de um instante se todas as áreas tiverem o valor.
-const CAMPOS = ['medida', 'mmgd', 'com_mmgd', 'prevista'];
+const CAMPOS = ['medida', 'mmgd', 'com_mmgd', 'prevista', 'mmgd_prog'];
 function somar(series) {
   const m = new Map();
   for (const serie of series) for (const p of serie) {
@@ -230,6 +232,11 @@ module.exports = async (req, res) => {
       const prog = await quieto(() => integra(x => programadaIntegra(x, area, dia)), `cargap ${area}`)
         ?? await aberta.programada(area, dia);
       porArea[area] = juntar(med, prog);
+    }
+    // MMGD programada (Programação Diária do ONS), por meia hora, marcada no fim do patamar
+    if (s.modo === 'real' && Object.keys(porArea).some(a => ESTADOS_PROG.includes(a))) {
+      const prog = await quieto(() => comLimite(programacao(dia), 12000, 'Programação Diária'), 'programação diária');
+      if (prog) for (const a of Object.keys(porArea)) if (prog.mmgd?.[a]) porArea[a] = juntar(porArea[a], prog.mmgd[a].map((v, i) => ({ instante: fimPatamar(dia, i + 1), mmgd_prog: v })));
     }
     const areas = Object.keys(porArea);
     const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : fontes.has('historico') ? 'historico' : [...fontes][0];

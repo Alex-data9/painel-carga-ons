@@ -33,7 +33,7 @@ const eq = v => 'eq.' + encodeURIComponent(v);
 const upsert = (tabela, linha, chave = 'email') => rest('POST', `${tabela}?on_conflict=${chave}`, linha, { Prefer: 'resolution=merge-duplicates,return=minimal' });
 
 // ---- memória (mesma interface) ----
-const M = { usuarios: new Map(), regras: new Map(), codigos: new Map(), envios: [], log: [], minutos: new Map() };
+const M = { usuarios: new Map(), regras: new Map(), codigos: new Map(), envios: [], log: [], minutos: new Map(), programacao: new Map() };
 
 // junta duas listas [[epoch ms, MW], ...] por minuto (a nova vence) e ordena
 const juntarMinutos = (a, b) => [...new Map([...(a || []), ...(b || [])].map(([t, v]) => [t, [t, v]])).values()].sort((x, y) => x[0] - y[0]);
@@ -64,6 +64,8 @@ const supabase = {
   async evento(e) { return rest('POST', 'painel_log', e, { Prefer: 'return=minimal' }); },
   async log(n = 200) { return rest('GET', `painel_log?select=t,email,tipo,detalhe,ip&order=t.desc&limit=${n}`); },
   // histórico da carga em tempo real (o ONS só publica o minuto a minuto do dia de hoje)
+  async lerProgramacao(dia) { return (await rest('GET', `painel_programacao?select=dados&dia=${eq(dia)}`))[0]?.dados || null; },
+  async salvarProgramacao(dia, d) { return upsert('painel_programacao', { dia, dados: d, atualizado: new Date().toISOString() }, 'dia'); },
   async lerMinutos(area, dia) { return (await rest('GET', `painel_carga_minuto?select=pontos&area=${eq(area)}&dia=${eq(dia)}`))[0]?.pontos || null; },
   async salvarMinutos(area, dia, pontos) {
     const todos = juntarMinutos(await this.lerMinutos(area, dia), pontos);
@@ -88,6 +90,8 @@ const local = {
   async usuarios() { return [...M.usuarios.values()].sort((a, b) => String(b.ultimo).localeCompare(String(a.ultimo))); },
   async evento(e) { M.log.unshift({ t: new Date().toISOString(), ...e }); M.log.length = Math.min(M.log.length, 1000); },
   async log(n = 200) { return M.log.slice(0, n); },
+  async lerProgramacao(dia) { return M.programacao.get(dia) || null; },
+  async salvarProgramacao(dia, d) { M.programacao.set(dia, d); },
   async lerMinutos(area, dia) { return M.minutos.get(area + dia) || null; },
   async salvarMinutos(area, dia, pontos) { M.minutos.set(area + dia, juntarMinutos(M.minutos.get(area + dia), pontos)); },
 };

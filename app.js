@@ -18,6 +18,7 @@ const AREAS = {
   GER: { nome: 'Geração Norte', cod: 'Geração Norte', cor: '#ffb500' },
   CZG: { nome: 'Cruzamento', cod: 'Cruzamento (MW)', cor: '#8a7fbf' },
   CZP: { nome: 'Indicadores', cod: 'Indicadores (%)', cor: '#8a7fbf' },
+  PRG: { nome: 'Geração programada', cod: 'Programação', cor: '#e25839' },
 };
 // combinações de duas áreas do gráfico personalizado (visão Soma)
 const PARES = { AM_RR: ['AM', 'RR'], AM_AP: ['AM', 'AP'], AP_RR: ['AP', 'RR'] };
@@ -28,15 +29,19 @@ function definirPar(p) {
   Object.assign(AREAS.DUPLA, { nome: `${AREAS[a].nome} + ${AREAS[b].nome}`, cod: `Soma ${a} + ${b}` });
 }
 definirPar(lido('par'));
-const SOLOS = ['GER', 'CZG', 'CZP'];   // gráficos fora da aba Carga (não são recriados por montarPaineis)
-const grupo = c => c === 'GER' ? 'ger' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
+const SOLOS = ['GER', 'CZG', 'CZP', 'PRG'];   // gráficos fora da aba Carga (não são recriados por montarPaineis)
+const grupo = c => c === 'GER' ? 'ger' : c === 'PRG' ? 'prog' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
 const pct1 = n => n == null || !isFinite(n) ? '–' : n.toFixed(1).replace('.', ',') + '%';
 const CURVAS = [
   { chave: 'medida', rotulo: 'Carga medida' },
   { chave: 'com_mmgd', rotulo: 'Carga sem MMGD' },   // campo com_mmgd = carga global (linha alta)
   { chave: 'prevista', rotulo: 'Carga programada' },
+  { chave: 'mmgd', rotulo: 'MMGD verificada' },          // eixo da direita
+  { chave: 'mmgd_prog', rotulo: 'MMGD programada' },     // eixo da direita (Programação Diária do ONS)
 ];
+const COR_MMGD = '#8a7fbf';
 
+let prgEst = 'TODOS', ultimaProg = null;
 let timer, tick, proxima = 0, emCurso = false, iniciado = false, visao = 'areas', aba = 'carga', empilhado = true;
 const FONTES = [
   { chave: 'Hidraulica', rotulo: 'Hidráulica', cor: '#2b7bbd' },
@@ -151,7 +156,7 @@ function mostrarPainel(s) {
     $('dia').value = hoje(); $('dia').max = hoje();
     $('intervalo').value = lido('intervalo') ?? '60';
     $('btn').onclick = () => atualizar();
-    $('dia').onchange = () => { if ($('dia').value > hoje()) $('dia').value = hoje(); atualizar(); };
+    $('dia').onchange = () => { if ($('dia').value > limiteDia()) $('dia').value = limiteDia(); atualizar(); };
     $('diaAnt').onclick = () => mudarDia(-1);
     $('diaSeg').onclick = () => mudarDia(1);
     $('diaHoje').onclick = () => { $('dia').value = hoje(); atualizar(); };
@@ -163,7 +168,10 @@ function mostrarPainel(s) {
     montarPaineis();
     document.querySelectorAll('.aba').forEach(b => b.onclick = () => mudarAba(b.dataset.aba));
     $('gerEmpilhar').onclick = () => { empilhado = !empilhado; aplicarEmpilhado(); };
-    document.querySelectorAll('#secGer .zb, #secCruz .zb').forEach(b => b.onclick = () => {
+    prgEst = ['TODOS', 'AM', 'AP', 'RR'].includes(lido('prgEst')) ? lido('prgEst') : 'TODOS';
+    $('prg-' + prgEst).checked = true;
+    document.querySelectorAll('input[name=prgEst]').forEach(i => i.onchange = () => { prgEst = i.value; lembrar('prgEst', prgEst); limparMedicao(); if (ultimaProg) desenharPrg(ultimaProg); });
+    document.querySelectorAll('#secGer .zb, #secCruz .zb, #secProg .zb').forEach(b => b.onclick = () => {
       const g = graficos[b.closest('.area').dataset.area]; if (!g?.zoom) return;
       if (b.dataset.z === 'reset') g.resetZoom(); else g.zoom(b.dataset.z === 'in' ? 1.5 : 1 / 1.5);
       sincronizar(g);
@@ -171,13 +179,15 @@ function mostrarPainel(s) {
     $('formAdm').onsubmit = ev => { ev.preventDefault(); acaoAdm('liberar', $('admEmail').value); };
     $('admBloquear').onclick = () => acaoAdm('bloquear', $('admEmail').value);
     const salva = lido('aba');
-    mudarAba(['ger', 'cruz'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
+    mudarAba(['ger', 'cruz', 'prog'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
   }
   atualizar();
 }
 
 function mudarAba(nova, recarregar = true) {
   aba = nova; lembrar('aba', nova);
+  $('dia').max = limiteDia();
+  if ($('dia').value > limiteDia()) $('dia').value = limiteDia();
   $('conteudo').dataset.aba = nova;
   document.querySelectorAll('.aba').forEach(b => b.setAttribute('aria-selected', String(b.dataset.aba === nova)));
   limparMedicao();
@@ -252,6 +262,87 @@ function desenharGer(d) {
   card('Geração − carga', carga != null ? fmtS(total - carga) : '–', carga != null ? (total >= carga ? 'Norte exporta' : 'Norte importa') : '', null, true);
   const t = presentes.length ? ult(presentes[0].chave)[0] : null;
   $('gerRef').textContent = t ? `Referência: ${hora(t)} de hoje.` + (serie('Nuclear').length ? '' : ' O Norte não tem geração nuclear.') : 'Sem dados de geração ainda hoje.';
+}
+
+// ---------- Programação Diária: geração programada por usina (AM, AP, RR) ----------
+const TIPO_PRG = [...FONTES, { chave: 'Outra', rotulo: 'Outra', cor: '#7a8a8c' }];
+const ESTADOS_PRG = ['AM', 'AP', 'RR'];
+function graficoPrg() {
+  if (graficos.PRG) return graficos.PRG;
+  const g = criarGrafico($('prgGraf'), 'PRG');
+  if (!window.Chart) return (graficos.PRG = g);
+  g.data.datasets = [
+    ...TIPO_PRG.map((f, i) => ({ label: f.rotulo, $chave: f.chave, data: [], borderColor: f.cor, backgroundColor: f.cor + 'b3',
+      borderWidth: 1, pointRadius: 0, pointHoverRadius: 3, tension: .2, stack: 'ger', fill: i === 0 ? 'origin' : '-1' })),
+    { label: 'MMGD programada', $chave: 'mmgd', data: [], borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 2, borderDash: [4, 4],
+      pointRadius: 0, pointHoverRadius: 3, tension: .25, stack: 'mmgd', fill: false, order: -1 },
+  ];
+  g.options.scales.y.stacked = true; g.options.scales.y.min = 0;
+  g.options.plugins.tooltip.callbacks.title = i => i.length ? `${hora(i[0].parsed.x - 1800e3)}–${hora(i[0].parsed.x)}` : '';
+  g.options.plugins.tooltip.callbacks.footer = i => `Geração programada total: ${fmt(i.filter(x => x.dataset.stack === 'ger').reduce((a, x) => a + x.parsed.y, 0))}`;
+  g.options.plugins.legend.labels.filter = (it, data) => data.datasets[it.datasetIndex].data.some(p => p.y);
+  return (graficos.PRG = g);
+}
+
+function desenharPrg(d) {
+  const g = graficoPrg();
+  const ests = prgEst === 'TODOS' ? ESTADOS_PRG : [prgEst];
+  const ini = new Date(d.dia + 'T00:00:00-03:00').getTime();
+  const fim = p => ini + (p + 1) * 1800e3;   // fim da meia hora (índice 0..47)
+  const usinas = (d.usinas || []).filter(u => ests.includes(u.estado));
+  const porTipo = {};
+  for (const u of usinas) { const k = TIPO_PRG.some(f => f.chave === u.tipo) ? u.tipo : 'Outra'; porTipo[k] ||= Array(48).fill(0); u.v.forEach((v, i) => porTipo[k][i] += v); }
+  const mmgd = Array(48).fill(0); let temMmgd = false;
+  for (const e of ests) if (d.mmgd?.[e]) { temMmgd = true; d.mmgd[e].forEach((v, i) => mmgd[i] += v); }
+  const total = Array.from({ length: 48 }, (_, i) => Object.values(porTipo).reduce((a, s) => a + s[i], 0));
+  g.data.datasets.forEach(ds => {
+    const sr = ds.$chave === 'mmgd' ? (temMmgd ? mmgd : null) : porTipo[ds.$chave];
+    ds.data = sr ? sr.map((y, i) => ({ x: fim(i), y: Math.round(y * 10) / 10 })) : [];
+    ds.hidden = false;
+  });
+  const x = g.options.scales.x;
+  if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: ZOOM_MIN };
+  const novoDia = g.$ini !== undefined && g.$ini !== ini; g.$ini = ini;
+  if (novoDia && g.resetZoom) g.resetZoom('none');
+  if (novoDia || !(g.isZoomedOrPanned && g.isZoomedOrPanned())) { const xx = g.options.scales.x; xx.min = ini; xx.max = ini + 864e5; }
+  g.update('none');
+
+  // meia hora de referência: a atual, se for hoje; senão, a de maior geração
+  const agora = Date.now(), ehHoje = d.dia === hoje();
+  const ref = ehHoje ? Math.min(47, Math.max(0, Math.floor((agora - ini) / 1800e3))) : total.indexOf(Math.max(...total));
+  const faixa = `${hora(fim(ref) - 1800e3)}–${hora(fim(ref))}`;
+  const box = $('prgCards'); box.textContent = '';
+  const card = (rotulo, valor, sub, cor, dest) => {
+    const m = document.createElement('div'); m.className = 'm' + (dest ? ' m-dest' : '');
+    const k = document.createElement('span'); k.className = 'k';
+    if (cor) { const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = cor; k.append(sw); }
+    k.append(rotulo);
+    const b = document.createElement('b'); b.textContent = valor;
+    m.append(k, b);
+    if (sub) { const s2 = document.createElement('small'); s2.textContent = sub; m.append(s2); }
+    box.append(m);
+  };
+  const tipos = TIPO_PRG.filter(f => porTipo[f.chave]?.some(v => v));
+  for (const f of tipos) { const v = porTipo[f.chave][ref]; card(f.rotulo, fmt(v), total[ref] ? `${(v / total[ref] * 100).toFixed(1).replace('.', ',')}% da geração` : '', f.cor); }
+  if (usinas.length) card('Geração programada', fmt(total[ref]), `${usinas.filter(u => u.v[ref]).length} usinas gerando`, null, true);
+  if (temMmgd) card('MMGD programada', fmt(mmgd[ref]), 'geração distribuída', COR_MMGD);
+  const ests_txt = ests.join(' + ');
+  $('prgCod').textContent = `${ests_txt} · por meia hora`;
+  $('prgRef').textContent = d.vazio ? d.vazio
+    : `${d.simulada ? 'Dados simulados. ' : ''}Cartões: meia hora ${faixa} de ${d.dia.split('-').reverse().join('/')} (${ehHoje ? 'agora' : 'maior geração do dia'}).` + (d.publicado ? ` Publicada pelo ONS em ${new Date(d.publicado).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}.` : '');
+
+  const tb = $('tabUsinas').tBodies[0]; tb.textContent = '';
+  const linhas = usinas.map(u => ({ u, e: u.v.reduce((a, v) => a + v, 0) / 2, mx: Math.max(...u.v) })).sort((a, b) => b.e - a.e);
+  const mwh = n => n.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + ' MWh';
+  for (const { u, e, mx } of linhas) {
+    const tr = document.createElement('tr');
+    const f = TIPO_PRG.find(t => t.chave === u.tipo) || TIPO_PRG.at(-1);
+    celula(tr, u.nome); celula(tr, u.estado);
+    const sw = document.createElement('span'); const i = document.createElement('i'); i.className = 'sw'; i.style.background = f.cor; sw.append(i, f.rotulo); celula(tr, sw);
+    celula(tr, u.modalidade || '–'); celula(tr, fmt(u.v[ref]), 'num'); celula(tr, fmt(mx), 'num'); celula(tr, mwh(e), 'num');
+    tb.append(tr);
+  }
+  if (!linhas.length) { const tr = document.createElement('tr'); celula(tr, d.vazio || 'Nenhuma usina programada.', 'vazio').colSpan = 7; tb.append(tr); }
 }
 
 // ---------- Cruzamento: geração do Norte × carga de AM + AP + RR ----------
@@ -400,9 +491,10 @@ async function acaoAdm(acao, email) {
   catch (e) { erroEm('erroAdm', e.message); }
 }
 
+const limiteDia = () => aba === 'prog' ? somaDias(hoje(), 1) : hoje();   // a programação de amanhã já existe
 function mudarDia(k) {
   const d = somaDias($('dia').value || hoje(), k);
-  if (d > hoje()) return;
+  if (d > limiteDia()) return;
   $('dia').value = d; atualizar();
 }
 
@@ -517,6 +609,8 @@ function criarGrafico(canvas, cod) {
       { label: 'Carga medida', data: [], borderColor: tinta, backgroundColor: tinta, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
       { label: 'Carga sem MMGD', data: [], borderColor: mmgd, backgroundColor: mmgd + '2e', fill: { target: 0, above: mmgd + '2e', below: 'transparent' }, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
       { label: 'Carga programada', data: [], borderColor: prev, backgroundColor: prev, borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: 'MMGD verificada', data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 4, tension: .2 },
+      { label: 'MMGD programada', data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
     ]},
     options: {
       responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
@@ -534,6 +628,10 @@ function criarGrafico(canvas, cod) {
              } },
         y: { grace: '6%', ticks: { color: mut, callback: v => v.toLocaleString('pt-BR'), maxTicksLimit: 6 }, grid: { color: borda }, border: { display: false },
              title: { display: true, text: 'MW', color: mut, font: { weight: '600' } } },
+        // MMGD (verificada e programada) na escala da direita, para não achatar as curvas de carga
+        y2: { display: 'auto', position: 'right', min: 0, grace: '10%', grid: { display: false }, border: { display: false },
+              ticks: { color: COR_MMGD, callback: v => v.toLocaleString('pt-BR'), maxTicksLimit: 5 },
+              title: { display: true, text: 'MMGD (MW)', color: COR_MMGD, font: { weight: '600' } } },
       },
       plugins: {
         legend: { position: 'top', align: 'start', labels: { color: css('--tinta'), boxWidth: 18, boxHeight: 2, padding: 12, font: { weight: '600' },
@@ -657,7 +755,7 @@ function agendar() {
 async function atualizar() {
   if (emCurso) return;
   emCurso = true; $('btn').disabled = true; $('btn').classList.add('girando');
-  $('diaSeg').disabled = $('dia').value >= hoje();
+  $('diaSeg').disabled = $('dia').value >= limiteDia();
   $('dot').className = 'dot load'; $('st').textContent = 'consultando…';
   try {
     if (aba === 'ger') {
@@ -670,6 +768,19 @@ async function atualizar() {
       $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
       $('consulta').textContent = `consultado às ${new Date(d.consultado_em).toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = 'fonte: ONS, conjuntos Geracao_Norte_*_json e Carga_Norte_json';
+      return;
+    }
+    if (aba === 'prog') {
+      const r = await fetch('/api/programacao?dia=' + $('dia').value, { credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || 'Sessão expirada. Entre de novo.'); }
+      if (!r.ok && r.status !== 404) throw new Error(d.erro || `HTTP ${r.status}`);
+      ultimaProg = r.ok ? d : { dia: $('dia').value, vazio: d.erro, mmgd: {}, usinas: [] };
+      desenharPrg(ultimaProg);
+      $('erro').hidden = true;
+      $('dot').className = 'dot'; $('st').textContent = r.ok ? `Em dia (${d.latencia_ms} ms)` : 'Sem programação';
+      $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
+      $('regs').textContent = 'fonte: ONS, Dados Abertos, Programação Diária';
       return;
     }
     if (aba === 'adm') {
@@ -754,6 +865,12 @@ function desenhar(cod, d) {
     d_mmgd: u && u.com_mmgd != null ? fmtS(u.com_mmgd - u.medida) : '–',
   };
   for (const [k, t] of Object.entries(v)) el.querySelector(`[data-m="${k}"]`).textContent = t;
+  // MMGD programada da mesma meia hora, embaixo da MMGD verificada
+  const progMmgd = pts.find(p => p.mmgd_prog != null && p.x >= tU && p.x - 1800e3 < tU)?.mmgd_prog;
+  const cardMmgd = el.querySelector('[data-m="mmgd"]').parentElement;
+  let sub = cardMmgd.querySelector('small');
+  if (progMmgd == null) sub?.remove();
+  else { if (!sub) { sub = document.createElement('small'); cardMmgd.append(sub); } sub.textContent = `programada: ${fmt(progMmgd)}`; }
   const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) e MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', historico: 'carga minuto a minuto guardada pelo painel (tempo real do ONS) e MMGD verificada da meia hora', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
   const partes = [];
   if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);

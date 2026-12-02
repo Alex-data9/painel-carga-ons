@@ -98,6 +98,7 @@
       <button id="aba-carga" class="aba" role="tab" type="button" aria-selected="true" data-aba="carga">Carga AM, AP e RR</button>
       <button id="aba-ger" class="aba" role="tab" type="button" aria-selected="false" data-aba="ger">Geração Norte</button>
         <button id="aba-cruz" class="aba" role="tab" type="button" aria-selected="false" data-aba="cruz">Cruzamento</button>
+        <button id="aba-prog" class="aba" role="tab" type="button" aria-selected="false" data-aba="prog">Programação</button>
         <button id="aba-adm" class="aba" role="tab" type="button" aria-selected="false" data-aba="adm" hidden>Acessos</button>
     </div>
 
@@ -114,12 +115,16 @@
         <h1 class="titulo">Geração do Norte × carga de AM, AP e RR</h1>
         <p class="nota-reg">Quanto os três estados pesam na carga do subsistema Norte, quanto da carga deles a térmica do Norte cobriria e se o Norte exporta ou importa energia. Hoje, minuto a minuto.</p>
       </div>
+      <div class="barra-tit" data-so="prog">
+        <h1 class="titulo">Geração programada de AM, AP e RR</h1>
+        <p class="nota-reg">Programação Diária do ONS: geração programada de cada usina e MMGD programada, por meia hora. A programação de amanhã sai por volta das 18 h.</p>
+      </div>
       <div class="barra-tit" data-so="adm">
         <h1 class="titulo">Acessos ao painel</h1>
         <p class="nota-reg" id="admRegra"></p>
       </div>
       <div class="filtros">
-        <div class="diaNav" role="group" aria-label="Dia" data-so="carga">
+        <div class="diaNav" role="group" aria-label="Dia" data-so="carga prog">
           <button id="diaAnt" class="btn btn-sec btn-ico" type="button" aria-label="Dia anterior">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Anterior</span>
           </button>
@@ -207,6 +212,41 @@
         <div class="chart"><canvas id="czPct" role="img" aria-label="Participação de AM, AP e RR na carga do Norte e cobertura térmica, em porcentagem"></canvas></div>
         <p class="ref cz-nota">A cobertura térmica é um indicador, não a origem da energia: compara a geração térmica de todo o Norte com a carga dos três estados.</p>
       </article>
+    </section>
+
+    <section id="secProg" class="paineis um" aria-label="Geração programada por usina" data-so="prog">
+      <article class="area" data-area="PRG" style="--cor-area: #e25839">
+        <header class="area-top">
+          <div>
+            <h2 class="area-nome">Geração programada</h2><span class="area-cod" id="prgCod">Por meia hora</span>
+            <fieldset class="seg seg-par" id="prgEstado">
+              <legend class="sr">Estado</legend>
+              <input type="radio" name="prgEst" id="prg-TODOS" value="TODOS" checked><label for="prg-TODOS">AM + AP + RR</label>
+              <input type="radio" name="prgEst" id="prg-AM" value="AM"><label for="prg-AM">AM</label>
+              <input type="radio" name="prgEst" id="prg-AP" value="AP"><label for="prg-AP">AP</label>
+              <input type="radio" name="prgEst" id="prg-RR" value="RR"><label for="prg-RR">RR</label>
+            </fieldset>
+          </div>
+          <div class="zoom" role="group" aria-label="Zoom do gráfico">
+            <button class="zb" data-z="out" type="button" aria-label="Diminuir zoom">−</button>
+            <button class="zb" data-z="in" type="button" aria-label="Aumentar zoom">+</button>
+            <button class="zb zr" data-z="reset" type="button">Dia inteiro</button>
+          </div>
+        </header>
+        <div class="info">
+          <div class="metricas" id="prgCards"></div>
+          <p class="ref" id="prgRef"></p>
+        </div>
+        <div class="chart chart-ger"><canvas id="prgGraf" role="img" aria-label="Geração programada por fonte, empilhada, e MMGD programada, em MW"></canvas></div>
+      </article>
+      <div class="cartao">
+        <h2>Usinas</h2>
+        <p class="mut">Geração programada de cada usina no dia. "Na meia hora" é a meia hora de referência dos cartões acima.</p>
+        <div class="tabela"><table id="tabUsinas">
+          <thead><tr><th>Usina</th><th>Estado</th><th>Fonte</th><th>Modalidade</th><th class="num">Na meia hora</th><th class="num">Máxima</th><th class="num">Energia no dia</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
     </section>
 
     <section id="secAdm" class="adm" aria-label="Administração de acessos" data-so="adm">

@@ -38,6 +38,10 @@
     {
       "path": "/api/cron/carga",
       "schedule": "50 2 * * *"
+    },
+    {
+      "path": "/api/cron/programacao",
+      "schedule": "0 23 * * *"
     }
   ]
 }

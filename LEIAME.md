@@ -36,13 +36,15 @@ Sem login: botão "Ver demonstração" mostra dados SIMULADOS (desligue com `DEM
   4. Em todas, `din_referenciautc` é o **fim** da meia hora.
   - **Dias anteriores minuto a minuto**: o ONS só publica o minuto a minuto do dia de hoje. O painel guarda esses minutos no Supabase (tabela `painel_carga_minuto`, uma linha por área e dia) a cada consulta de hoje (no máximo a cada 5 min) e num cron diário (`/api/cron/carga`, `vercel.json`, roda entre 23 h e 0 h de Brasília no plano Hobby). Ao abrir um dia anterior, usa esse histórico; horários sem histórico (ou dias antes de o histórico começar) ficam com a carga verificada por meia hora. Opcional: `CRON_SECRET` na Vercel faz o cron exigir o cabeçalho que a própria Vercel envia.
   5. **Δ carga − programada**: média da carga global (linha "sem MMGD") na meia hora `(t − 30 min, t]` menos a programada de `t`, na última meia hora completa (as duas na mesma base).
-  6. A MMGD programada do DESSEM (`/dessem/arquivosrodada`, permissão GDESSEM) pode entrar depois como previsão da MMGD.
+  6. **MMGD programada** (curva tracejada roxa, escala da direita, ao lado da MMGD verificada): vem da Programação Diária do ONS (Dados Abertos, sem login, `https://ons-aws-prod-opendata.s3.amazonaws.com/dataset/programacao_diaria/PROGRAMACAO_DIARIA_AAAA_MM_DD.csv`), somando as usinas "MMGD Fotovoltaica Totalizada na Barra N" de cada estado. É a MMGD programada do DESSEM, por meia hora (patamar p termina em p × 30 min, horário de Brasília).
 - Zoom: até 5 minutos na tela, com marcas de 1, 2, 5, 10, 15 ou 30 min conforme a janela. Arrastar sobre o gráfico, Ctrl + roda, pinça no celular, botões + / − / Dia inteiro (sincronizado entre os três, opcional). Shift + arrastar move a janela.
 - Tema: botão sol/lua no topo alterna modo claro e escuro (verde-petróleo); sem escolha salva, segue o tema do sistema (`tema.js`).
 - Medição de Δ: clique em dois pontos do mesmo gráfico (podem ser de curvas diferentes).
 - Aba **Geração Norte**: geração hidráulica, térmica, eólica e solar (áreas empilhadas ou linhas) e a carga do subsistema Norte, minuto a minuto, só o dia de hoje. `GET /api/geracao?sub=Norte` busca no servidor os conjuntos públicos do ONS `Geracao_Norte_<Fonte>_json` e `Carga_Norte_json` (em `https://tr.ons.org.br/Content/Get/…`, sem token; HTTP 204 = fonte sem usina, ex.: nuclear), com cache de 60 s. Para outro subsistema (SIN, Nordeste, SudesteECentroOeste, Sul), acrescente-o em `SUBSISTEMAS` em `api/geracao.js`.
 - Aba **Cruzamento** (só hoje): junta `/api/geracao?sub=Norte` e `/api/carga?regiao=AM_AP_RR` no navegador, casando geração, carga do Norte e carga de AM + AP + RR pelo mesmo minuto (todos em tempo real). Mostra a geração do Norte empilhada com a carga do Norte e a carga dos três estados (carga global, linha "sem MMGD", a mesma base da carga do Norte), e um gráfico em % com a participação dos três estados na carga do Norte e a cobertura térmica (térmica do Norte ÷ carga dos três estados; é um indicador, não a origem da energia). Cartões: carga dos três estados, participação, cobertura térmica, saldo do Norte (geração − carga) e o saldo no pico dos três estados.
 - `GET /api/carga?regiao=AM_AP_RR&dia=AAAA-MM-DD&separado=1` devolve uma série por área.
+- Aba **Programação**: geração programada de cada usina de AM, AP e RR por meia hora (áreas empilhadas por fonte) e a MMGD programada, com filtro AM + AP + RR / AM / AP / RR (salvo no navegador), cartões na meia hora atual (ou na de maior geração, em outros dias) e tabela das usinas (na meia hora, máxima e energia no dia). Permite ver o dia seguinte, que o ONS publica por volta das 18 h da véspera. `GET /api/programacao?dia=AAAA-MM-DD` (404 quando ainda não publicada).
+  - O CSV do ONS tem uns 40 MB com o SIN inteiro; o servidor lê em fluxo e guarda só AM, AP e RR no Supabase (tabela `painel_programacao`, uma linha por dia, uns 8 KB). Um cron diário (`/api/cron/programacao`, 20 h de Brasília) guarda o dia seguinte e o de hoje; se ele ainda não tiver rodado, a primeira consulta do dia baixa e guarda.
 
 ## Regiões
 Os dicionários de dados do ONS (Carga Verificada e Carga Programada) listam AM, AP e RR como áreas de carga (`cod_areacarga`).
@@ -52,10 +54,11 @@ A opção "soma" junta as três por horário, só quando as três têm o dado.
 - `index.html`, `app.js`, `estilo.css`, `tema.js`: tela de login e painel (fonte Manrope local em `fonts/`; logo e foto de usina da Eneva em `img/`)
 - `api/acesso/codigo.js`, `api/acesso/entrar.js`: login por código no e-mail
 - `api/admin.js`: aba Acessos (só administrador)
-- `api/login.js` (só demonstração), `api/logout.js`, `api/sessao.js`, `api/carga.js`, `api/geracao.js`
+- `api/login.js` (só demonstração), `api/logout.js`, `api/sessao.js`, `api/carga.js`, `api/geracao.js`, `api/programacao.js`
+- `api/cron/carga.js`, `api/cron/programacao.js`: rotinas diárias (histórico minuto a minuto e Programação Diária)
 - `api/_lib/`: sessão em cookie, regras de acesso, banco (Supabase), envio de e-mail, cliente da API do ONS, lista de regiões
-- `supabase/esquema.sql`: tabelas do controle de acesso
-- `vercel.json`: região gru1 (São Paulo) e cabeçalhos de segurança
+- `supabase/esquema.sql`: tabelas do controle de acesso, do histórico minuto a minuto e da programação
+- `vercel.json`: região gru1 (São Paulo), cabeçalhos de segurança e os dois crons
 
 ## Variáveis de ambiente
 Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas secretas). Localmente: arquivo `.env.local` (ignorado pelo git; modelo em `.env.example`).
@@ -78,4 +81,4 @@ Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas 
 | `ADMIN_EMAILS` | não | não | administradores, separados por vírgula |
 | `DOMINIOS_PERMITIDOS` | não | não | padrão `eneva.com.br` |
 | `DEMO_HABILITADA` | não | não | `0` desliga a demonstração |
-| `ONS_BASE_URL`, `GERACAO_BASE_URL`, `CARGA_ABERTA_URL` | não | não | só para testes |
+| `ONS_BASE_URL`, `GERACAO_BASE_URL`, `CARGA_ABERTA_URL`, `PROGRAMACAO_BASE_URL` | não | não | só para testes |
