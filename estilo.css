@@ -122,6 +122,8 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
   padding: 10px 12px; border-radius: 0 var(--raio-p) var(--raio-p) 0;
 }
 
+.erro.aviso { color: var(--tinta); background: color-mix(in srgb, var(--alerta) 14%, transparent); border-left-color: var(--alerta); }
+
 /* ---------- Marca ---------- */
 .marca { white-space: nowrap; display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: -.01em; }
 .marca-clara { color: #fff; }

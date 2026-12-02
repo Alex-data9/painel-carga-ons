@@ -782,9 +782,31 @@ function limparMedicao() {
 }
 
 // ---------- Dados ----------
-function agendar() {
+// Falha de comunicação: se já há dados na tela, eles ficam e aparece um aviso (não um erro), com nova
+// tentativa mais cedo (20 s, 40 s, 60 s...), sem passar do intervalo escolhido.
+let falhas = 0;
+const okEm = {};   // aba -> hora da última atualização boa
+function sucesso(aviso) {
+  falhas = 0; okEm[aba] = Date.now();
+  $('erro').className = 'erro' + (aviso ? ' aviso' : ''); $('erro').textContent = aviso || ''; $('erro').hidden = !aviso;
+  if (aviso) { $('dot').className = 'dot load'; $('st').textContent = 'Com atraso do ONS'; }
+}
+function falhou(msg) {
+  falhas++;
+  const antes = okEm[aba] && Date.now() - okEm[aba] < 3 * 3600e3;
+  const espera = Math.min(20 * falhas, +$('intervalo').value || 60);
+  $('dot').className = 'dot err'; $('st').textContent = antes ? 'Falha momentânea' : 'Falhou';
+  $('erro').className = 'erro' + (antes ? ' aviso' : '');
+  $('erro').textContent = antes
+    ? `${msg} Mostrando os dados de ${new Date(okEm[aba]).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}; nova tentativa em ${espera} s.`
+    : `${msg} Nova tentativa em ${espera} s.`;
+  $('erro').hidden = false;
+  return espera;
+}
+
+function agendar(cedo) {
   clearTimeout(timer); clearInterval(tick);
-  const seg = +$('intervalo').value;
+  const escolhido = +$('intervalo').value, seg = cedo && escolhido ? Math.min(cedo, escolhido) : escolhido;
   if (!seg || $('telaPainel').hidden) { proxima = 0; $('prox').textContent = seg ? '' : 'atualização automática desligada'; return; }
   proxima = Date.now() + seg * 1000;
   timer = setTimeout(atualizar, seg * 1000);
@@ -797,6 +819,7 @@ async function atualizar() {
   emCurso = true; $('btn').disabled = true; $('btn').classList.add('girando');
   $('diaSeg').disabled = $('dia').value >= limiteDia();
   $('dot').className = 'dot load'; $('st').textContent = 'consultando…';
+  let cedo = 0;
   try {
     if (aba === 'ger') {
       const r = await fetch('/api/geracao?sub=Norte', { credentials: 'same-origin' });
@@ -806,6 +829,7 @@ async function atualizar() {
       desenharGer(d);
       $('erro').hidden = true;
       $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
+      sucesso(d.aviso);
       $('consulta').textContent = `consultado às ${new Date(d.consultado_em).toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = 'fonte: ONS, conjuntos Geracao_Norte_*_json e Carga_Norte_json';
       return;
@@ -819,6 +843,7 @@ async function atualizar() {
       desenharPrg(ultimaProg);
       $('erro').hidden = true;
       $('dot').className = 'dot'; $('st').textContent = r.ok ? `Em dia (${d.latencia_ms} ms)` : 'Sem programação';
+      sucesso();
       $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = 'fonte: ONS, Dados Abertos, Programação Diária';
       return;
@@ -831,6 +856,7 @@ async function atualizar() {
       desenharAdm(d);
       $('erro').hidden = true;
       $('dot').className = 'dot'; $('st').textContent = 'Em dia';
+      sucesso();
       $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
       return;
     }
@@ -848,6 +874,7 @@ async function atualizar() {
       const regs = desenharCruz(ger, car);
       $('erro').hidden = true;
       $('dot').className = 'dot'; $('st').textContent = `Em dia (${Math.max(ger.latencia_ms, car.latencia_ms)} ms)`;
+      sucesso(ger.aviso || car.aviso);
       $('consulta').textContent = `consultado às ${new Date(ger.consultado_em).toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = `minutos com os dois dados: ${regs}`;
       return;
@@ -864,14 +891,14 @@ async function atualizar() {
     else desenhar(visao === 'soma' ? 'SOMA' : visao, d);
     $('erro').hidden = true;
     $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
+    sucesso(d.aviso || dupla?.d.aviso);
     $('consulta').textContent = `consultado às ${new Date(d.consultado_em).toLocaleTimeString('pt-BR')}`;
     const regs = d.por_area ? Object.fromEntries(Object.entries(d.por_area).map(([a, x]) => [a, x.registros])) : d.registros;
     $('regs').textContent = 'registros (medida/programada): ' + Object.entries(regs || {}).map(([a, n]) => `${a} ${n.verificada}/${n.prevista}`).join(' · ');
   } catch (e) {
-    $('dot').className = 'dot err'; $('st').textContent = 'Falhou';
-    $('erro').textContent = e.message; $('erro').hidden = false;
+    cedo = falhou(e.name === 'TypeError' ? 'Sem conexão com o servidor do painel.' : e.message);
   } finally {
-    emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); agendar();
+    emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); agendar(cedo);
   }
 }
 

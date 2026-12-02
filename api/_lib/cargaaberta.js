@@ -7,21 +7,31 @@
 const BASE = (process.env.CARGA_ABERTA_URL || 'https://apicarga.ons.org.br/prd').replace(/\/+$/, '');
 const cache = new Map();   // url -> { t, lista }
 
+const emCurso = new Map();  // url -> Promise (pedidos iguais em paralelo esperam a mesma busca)
+
 async function baixar(caminho, area, dia) {
   const url = `${BASE}/${caminho}?dat_inicio=${dia}&dat_fim=${dia}&cod_areacarga=${encodeURIComponent(area)}`;
   const hoje = dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const c = cache.get(url);
   if (c && Date.now() - c.t < (hoje ? 60e3 : 600e3)) return c.lista;
-  let r;
-  try { r = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) }); }
-  catch { throw Object.assign(new Error('Não consegui falar com a API de carga dos Dados Abertos do ONS.'), { status: 502 }); }
-  if (r.status === 204) return [];
-  if (!r.ok) throw Object.assign(new Error(`Dados Abertos do ONS responderam HTTP ${r.status} em ${caminho}`), { status: 502 });
-  const j = await r.json().catch(() => null);
-  const lista = Array.isArray(j) ? j : [];
-  cache.set(url, { t: Date.now(), lista });
-  if (cache.size > 200) cache.delete(cache.keys().next().value);
-  return lista;
+  if (!emCurso.has(url)) emCurso.set(url, (async () => {
+    let r;
+    try { r = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) }); }
+    catch { throw Object.assign(new Error('Não consegui falar com a API de carga dos Dados Abertos do ONS.'), { status: 502 }); }
+    if (r.status === 204) return [];
+    if (!r.ok) throw Object.assign(new Error(`Dados Abertos do ONS responderam HTTP ${r.status} em ${caminho}`), { status: 502 });
+    const j = await r.json().catch(() => null);
+    return Array.isArray(j) ? j : [];
+  })().finally(() => emCurso.delete(url)));
+  try {
+    const lista = await emCurso.get(url);
+    cache.set(url, { t: Date.now(), lista });
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    return lista;
+  } catch (e) {
+    if (c && Date.now() - c.t < 3 * 3600e3) { console.warn('carga aberta: usando dado anterior -', e.message); return c.lista; }   // último dado bom
+    throw e;
+  }
 }
 
 const n = v => (v == null || v === '' || isNaN(+v)) ? null : +v;

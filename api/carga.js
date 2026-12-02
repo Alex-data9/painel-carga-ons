@@ -104,7 +104,8 @@ async function programadaIntegra(s, area, dia) {
   return [out, nova];
 }
 async function tempoReal(area) {
-  return pontos(await baixar(CARGA_TR[area]), 'carga').map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t);
+  const l = await baixar(CARGA_TR[area]);
+  return Object.assign(pontos(l, 'carga').map(([t, v]) => ({ t, v })).sort((a, b) => a.t - b.t), { antigo_ms: l.antigo_ms || 0 });
 }
 // minuto a minuto: com MMGD = tempo real; MMGD = a da meia hora (fim t) que contém o minuto
 function combinarMinuto(tr, meias) {
@@ -188,7 +189,7 @@ module.exports = async (req, res) => {
     const porArea = {};
     const ehHoje = dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
     const fontes = new Set();
-    let atual = null, semIntegra = false;   // conta de serviço do ONS: só autentica se precisar
+    let atual = null, semIntegra = false, atraso = 0, semTempoReal = false;   // conta de serviço do ONS: só autentica se precisar
     const integra = async f => {
       if (semIntegra || Date.now() < pausa.integra) throw new Error('Integra indisponível ou em pausa após falha recente');
       try {
@@ -205,43 +206,58 @@ module.exports = async (req, res) => {
         throw e;
       }
     };
-    for (const area of REGIOES[regiao].areas) {   // sequencial para reaproveitar token renovado
-      if (s.modo !== 'real') { porArea[area] = simulado(area, dia); fontes.add('simulada'); continue; }
-      const meias = await quieto(() => aberta.verificada(area, dia), `verificada aberta ${area}`);
+    const lista = REGIOES[regiao].areas;
+    const real = s.modo === 'real';
+    // Programação Diária (MMGD programada) em paralelo com o resto
+    const progDia = real && lista.some(a => ESTADOS_PROG.includes(a))
+      ? quieto(() => comLimite(programacao(dia), 12000, 'Programação Diária'), 'programação diária') : null;
+    // 1) fontes públicas das áreas, todas em paralelo (antes era uma área por vez: com o ONS lento, somava mais de 30 s)
+    const publicas = await Promise.all(lista.map(async area => {
+      if (!real) return null;
+      const [meias, tr, salvos, progAberta] = await Promise.all([
+        quieto(() => aberta.verificada(area, dia), `verificada aberta ${area}`),
+        ehHoje ? quieto(() => tempoReal(area), `tempo real ${area}`) : null,
+        ehHoje ? null : quieto(() => historico(() => dados.lerMinutos(area, dia)), `histórico ${area}`),
+        quieto(() => aberta.programada(area, dia), `programada aberta ${area}`),
+      ]);
+      return { meias, tr, salvos, progAberta };
+    }));
+    // 2) Integra (conta de serviço) só onde falta dado, uma área por vez para reaproveitar o token renovado
+    for (const [i, area] of lista.entries()) {
+      if (!real) { porArea[area] = simulado(area, dia); fontes.add('simulada'); continue; }
+      const { meias, tr, salvos, progAberta } = publicas[i];
       let med = null;
-      if (ehHoje) {
-        const tr = await quieto(() => tempoReal(area), `tempo real ${area}`);
-        if (tr?.length) {
-          await guardar(area, dia, tr);
-          med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
-          fontes.add('tempo_real');
-        }
-      }
-      if (!ehHoje) {   // dia anterior: minuto a minuto salvo pelo painel, completado pela meia hora onde faltar
-        const salvos = await quieto(() => historico(() => dados.lerMinutos(area, dia)), `histórico ${area}`);
-        if (salvos?.length >= 30) {
-          const tr = salvos.map(([t, v]) => ({ t, v }));
-          const ini = tr[0].t, fim = tr.at(-1).t;
-          med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
-          if (meias) med = juntar(med, meias.filter(p => { const x = Date.parse(p.instante); return x < ini || x - 1800e3 > fim; }));
-          fontes.add('historico');
-        }
+      if (tr?.length) {
+        await guardar(area, dia, tr);
+        med = meias ? combinarMinuto(tr, meias) : tr.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
+        fontes.add('tempo_real');
+        if (tr.antigo_ms) atraso = Math.max(atraso, tr.antigo_ms);
+      } else if (ehHoje) semTempoReal = true;
+      if (!ehHoje && salvos?.length >= 30) {   // dia anterior: minuto a minuto salvo pelo painel, completado pela meia hora onde faltar
+        const trs = salvos.map(([t, v]) => ({ t, v }));
+        const ini = trs[0].t, fim = trs.at(-1).t;
+        med = meias ? combinarMinuto(trs, meias) : trs.map(({ t, v }) => ({ instante: new Date(t).toISOString(), medida: v }));
+        if (meias) med = juntar(med, meias.filter(p => { const x = Date.parse(p.instante); return x < ini || x - 1800e3 > fim; }));
+        fontes.add('historico');
       }
       if (!med && meias) { med = meias; fontes.add('verificada'); }
       if (!med) { med = await integra(x => verificadaIntegra(x, area, dia)); fontes.add('verificada'); }
       const prog = await quieto(() => integra(x => programadaIntegra(x, area, dia)), `cargap ${area}`)
-        ?? await aberta.programada(area, dia);
+        ?? progAberta ?? [];
       porArea[area] = juntar(med, prog);
     }
     // MMGD programada (Programação Diária do ONS), por meia hora, marcada no fim do patamar
-    if (s.modo === 'real' && Object.keys(porArea).some(a => ESTADOS_PROG.includes(a))) {
-      const prog = await quieto(() => comLimite(programacao(dia), 12000, 'Programação Diária'), 'programação diária');
+    if (progDia) {
+      const prog = await progDia;
       if (prog) for (const a of Object.keys(porArea)) if (prog.mmgd?.[a]) porArea[a] = juntar(porArea[a], prog.mmgd[a].map((v, i) => ({ instante: fimPatamar(dia, i + 1), mmgd_prog: v })));
     }
     const areas = Object.keys(porArea);
     const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : fontes.has('historico') ? 'historico' : [...fontes][0];
     const mmgdOk = Object.values(porArea).every(sr => sr.some(p => p.mmgd != null));
     const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: mmgdOk, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
+    // aviso quando o tempo real do ONS falhou: a tela continua com o que há (último dado bom ou meia hora)
+    if (atraso) base.aviso = `O tempo real do ONS não respondeu; mostrando o minuto a minuto de ${Math.max(1, Math.round(atraso / 60e3))} min atrás.`;
+    else if (semTempoReal) base.aviso = 'O tempo real do ONS não respondeu; mostrando a carga verificada por meia hora até ele voltar.';
     if (separado) {   // uma série por área (painel com os três gráficos)
       const por = {};
       for (const a of areas) por[a] = { nome: REGIOES[a]?.nome || a, ...resumo(porArea[a]) };
