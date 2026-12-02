@@ -265,7 +265,17 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 .area.recolhido .ab-rec svg { transform: rotate(180deg); }
 .area.recolhido .info { display: none; }
 .area.recolhido .chart { flex: 1 1 auto; min-height: 360px; }
-.paineis-barra { display: flex; justify-content: flex-end; margin: -4px 0 10px; }
+.paineis-barra { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: -4px 0 10px; }
+.paineis-barra #recTodos { margin-left: auto; }
+.linhas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.linhas-tit { font-size: 13px; font-weight: 700; color: var(--mut); margin-right: 2px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--borda); border-radius: 999px; background: var(--sup); color: var(--tinta); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.chip:hover { border-color: var(--petroleo-500); }
+.chip[aria-pressed="false"] { color: var(--mut); background: transparent; text-decoration: line-through; }
+.chip[aria-pressed="false"] .chip-sw { opacity: .35; }
+.chip-sw { width: 16px; height: 0; border-top: 3px solid var(--c); border-radius: 2px; }
+.chip-sw.trac { border-top-style: dashed; }
+.chip-todas { border-style: dashed; }
 .paineis.um .area .chart { height: 460px; }
 .zb {
   min-width: 36px; min-height: 36px; padding: 0 10px; border: 1px solid var(--borda); background: var(--sup); color: var(--tinta);

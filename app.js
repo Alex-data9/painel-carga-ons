@@ -41,6 +41,43 @@ const CURVAS = [
 ];
 const COR_MMGD = '#8a7fbf';
 
+// linhas ligadas/desligadas nos gráficos de carga (vale para todos, inclusive o de duas áreas; fica salvo no navegador)
+const ocultas = new Set((lido('linhas-ocultas') || '').split(',').filter(k => CURVAS.some(c => c.chave === k)));
+function aplicarLinhas() {
+  for (const g of Object.values(graficos)) {
+    if (SOLOS.includes(g.$area) || !g.setDatasetVisibility) continue;
+    CURVAS.forEach((c, i) => g.setDatasetVisibility(i, !ocultas.has(c.chave)));
+    g.update('none');
+  }
+  document.querySelectorAll('#linhas [data-linha]').forEach(b => b.setAttribute('aria-pressed', String(!ocultas.has(b.dataset.linha))));
+  const tb = $('linhasTodas');
+  if (tb) tb.textContent = ocultas.size === CURVAS.length ? 'Mostrar todas' : 'Ocultar todas';
+  lembrar('linhas-ocultas', [...ocultas].join(','));
+}
+function alternarLinha(chave) {
+  if (ocultas.has(chave)) ocultas.delete(chave); else ocultas.add(chave);
+  limparMedicao(); aplicarLinhas();
+}
+function montarLinhas() {
+  const box = $('linhas'); if (!box || box.childElementCount) return;
+  const cor = { medida: css('--curva-medida'), com_mmgd: css('--verif'), prevista: css('--prev'), mmgd: COR_MMGD, mmgd_prog: COR_MMGD };
+  const tit = document.createElement('span'); tit.className = 'linhas-tit'; tit.textContent = 'Linhas:'; box.append(tit);
+  for (const c of CURVAS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.dataset.linha = c.chave;
+    const sw = document.createElement('i'); sw.className = 'chip-sw' + (c.chave === 'prevista' || c.chave === 'mmgd_prog' ? ' trac' : '');
+    sw.style.setProperty('--c', cor[c.chave]);
+    b.append(sw, c.rotulo);
+    b.onclick = () => alternarLinha(c.chave);
+    box.append(b);
+  }
+  const t = document.createElement('button');
+  t.type = 'button'; t.className = 'chip chip-todas'; t.id = 'linhasTodas';
+  t.onclick = () => { if (ocultas.size === CURVAS.length) ocultas.clear(); else CURVAS.forEach(c => ocultas.add(c.chave)); limparMedicao(); aplicarLinhas(); };
+  box.append(t);
+  aplicarLinhas();
+}
+
 let prgEst = 'TODOS', ultimaProg = null;
 let timer, tick, proxima = 0, emCurso = false, iniciado = false, visao = 'areas', aba = 'carga', empilhado = true;
 const FONTES = [
@@ -529,6 +566,7 @@ function montarPaineis() {
     box.append(el);
     graficos[cod] = criarGrafico(el.querySelector('canvas'), cod);
   }
+  montarLinhas(); aplicarLinhas();
   atualizarRecTodos();
 }
 
@@ -635,7 +673,9 @@ function criarGrafico(canvas, cod) {
       },
       plugins: {
         legend: { position: 'top', align: 'start', labels: { color: css('--tinta'), boxWidth: 18, boxHeight: 2, padding: 12, font: { weight: '600' },
-          filter: (it, data) => data.datasets[it.datasetIndex].data.length > 0 } },   // esconde curva sem dado (ex.: MMGD indisponível)
+          filter: (it, data) => data.datasets[it.datasetIndex].data.length > 0 },   // esconde curva sem dado (ex.: MMGD indisponível)
+          // nos gráficos de carga, clicar na legenda liga/desliga a linha em todos os gráficos de carga
+          onClick: (e, it, lg) => SOLOS.includes(cod) ? Chart.defaults.plugins.legend.onClick.call(lg, e, it, lg) : alternarLinha(CURVAS[it.datasetIndex].chave) },
         tooltip: {
           backgroundColor: '#062f31', titleColor: '#fff', bodyColor: '#dceeef', padding: 10, cornerRadius: 8, boxPadding: 4,
           titleFont: { weight: '700' },
