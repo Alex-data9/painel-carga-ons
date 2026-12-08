@@ -79,7 +79,9 @@ function montarLinhas() {
 }
 
 let prgEst = 'TODOS', ultimaProg = null;
-let timer, tick, proxima = 0, emCurso = false, iniciado = false, visao = 'areas', aba = 'carga', empilhado = true;
+let timer, tick, proxima = 0, emCurso = false, iniciado = false, visao = 'areas', aba = 'carga';
+// empilhado (áreas) ou linhas separadas, por gráfico: GER = Geração, CZG = Cruzamento, PRG = Programação
+const empilhado = { GER: true, CZG: true, PRG: true };
 const FONTES = [
   { chave: 'Hidraulica', rotulo: 'Hidráulica', cor: '#2b7bbd' },
   { chave: 'Termica', rotulo: 'Térmica', cor: '#e25839' },
@@ -204,7 +206,12 @@ function mostrarPainel(s) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden && proxima && Date.now() > proxima) atualizar(); });
     montarPaineis();
     document.querySelectorAll('.aba').forEach(b => b.onclick = () => mudarAba(b.dataset.aba));
-    $('gerEmpilhar').onclick = () => { empilhado = !empilhado; aplicarEmpilhado(); };
+    document.querySelectorAll('.ab-empilhar').forEach(b => {
+      const k = b.closest('.area').dataset.area;
+      empilhado[k] = lido('emp-' + k) !== '0';
+      b.onclick = () => { empilhado[k] = !empilhado[k]; lembrar('emp-' + k, empilhado[k] ? '1' : '0'); aplicarEmpilhado(k); };
+      aplicarEmpilhado(k);
+    });
     prgEst = ['TODOS', 'AM', 'AP', 'RR'].includes(lido('prgEst')) ? lido('prgEst') : 'TODOS';
     $('prg-' + prgEst).checked = true;
     document.querySelectorAll('input[name=prgEst]').forEach(i => i.onchange = () => { prgEst = i.value; lembrar('prgEst', prgEst); limparMedicao(); if (ultimaProg) desenharPrg(ultimaProg); });
@@ -250,19 +257,24 @@ function graficoGer() {
   };
   g.options.plugins.legend.labels.filter = (it, data) => data.datasets[it.datasetIndex].data.length > 0;   // esconde fonte sem dado (nuclear)
   graficos.GER = g;
-  aplicarEmpilhado();
+  aplicarEmpilhado('GER');
   return g;
 }
 
-function aplicarEmpilhado() {
-  const b = $('gerEmpilhar');
-  b.setAttribute('aria-pressed', String(empilhado));
-  b.textContent = empilhado ? 'Empilhado' : 'Linhas separadas';
-  b.title = empilhado ? 'Mostrar cada fonte como linha separada' : 'Empilhar as fontes';
-  const g = graficos.GER; if (!g?.options?.scales?.y) return;
-  g.options.scales.y.stacked = empilhado;
-  g.options.scales.y.min = empilhado ? 0 : undefined;   // áreas empilhadas partem do zero
-  g.data.datasets.forEach((d, i) => { if (d.stack === 'ger') { d.fill = empilhado ? (i === 0 ? 'origin' : '-1') : false; d.borderWidth = empilhado ? 1 : 2; } });
+// Alterna um gráfico entre fontes empilhadas (áreas) e fontes como linhas separadas.
+// As linhas de carga/MMGD ficam em pilhas próprias, então não mudam.
+function aplicarEmpilhado(k) {
+  const emp = empilhado[k];
+  const b = document.querySelector(`.area[data-area="${k}"] .ab-empilhar`);
+  if (b) {
+    b.setAttribute('aria-pressed', String(emp));
+    b.textContent = emp ? 'Empilhado' : 'Linhas separadas';
+    b.title = emp ? 'Mostrar cada fonte como linha separada' : 'Empilhar as fontes';
+  }
+  const g = graficos[k]; if (!g?.options?.scales?.y) return;
+  g.options.scales.y.stacked = emp;
+  g.options.scales.y.min = 0;   // geração e carga nunca são negativas (sem isso a folga do eixo desce abaixo de zero)
+  g.data.datasets.forEach((d, i) => { if (d.stack === 'ger') { d.fill = emp ? (i === 0 ? 'origin' : '-1') : false; d.borderWidth = emp ? 1 : 2; } });
   limparMedicao();
   g.update('none');
 }
@@ -314,11 +326,12 @@ function graficoPrg() {
     { label: 'MMGD programada', $chave: 'mmgd', data: [], borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 2, borderDash: [4, 4],
       pointRadius: 0, pointHoverRadius: 3, tension: .25, stack: 'mmgd', fill: false, order: -1 },
   ];
-  g.options.scales.y.stacked = true; g.options.scales.y.min = 0;
   g.options.plugins.tooltip.callbacks.title = i => i.length ? `${hora(i[0].parsed.x - 1800e3)}–${hora(i[0].parsed.x)}` : '';
   g.options.plugins.tooltip.callbacks.footer = i => `Geração programada total: ${fmt(i.filter(x => x.dataset.stack === 'ger').reduce((a, x) => a + x.parsed.y, 0))}`;
   g.options.plugins.legend.labels.filter = (it, data) => data.datasets[it.datasetIndex].data.some(p => p.y);
-  return (graficos.PRG = g);
+  graficos.PRG = g;
+  aplicarEmpilhado('PRG');
+  return g;
 }
 
 function desenharPrg(d) {
@@ -402,7 +415,6 @@ function graficoCruz() {
     linha('Carga Norte', 'cargaN', tinta, { borderDash: [5, 4], stack: 'c1', order: -1 }),
     linha('Carga AM + AP + RR', 'carga3', roxo, { borderWidth: 3, stack: 'c2', order: -2 }),
   ];
-  g.options.scales.y.stacked = true; g.options.scales.y.min = 0;
   g.options.plugins.legend.labels.filter = (it, data) => data.datasets[it.datasetIndex].data.length > 0;
   g.options.plugins.tooltip.callbacks.footer = i => {
     const tot = i.filter(x => x.dataset.stack === 'ger').reduce((a, x) => a + x.parsed.y, 0);
@@ -423,6 +435,7 @@ function graficoCruz() {
   p.options.plugins.tooltip.callbacks.label = i => ` ${i.dataset.label}: ${pct1(i.parsed.y)}`;
   for (const c of [g, p]) c.options.plugins.zoom.limits.x.minRange = ZOOM_MIN;
   graficos.CZG = g; graficos.CZP = p;
+  aplicarEmpilhado('CZG');
   return [g, p];
 }
 
