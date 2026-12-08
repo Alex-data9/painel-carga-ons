@@ -122,7 +122,11 @@ const quieto = async (f, rotulo) => { try { return await f(); } catch (e) { cons
 // junta listas de pontos {instante, ...} num só eixo de tempo
 function juntar(...listas) {
   const m = new Map();
-  for (const l of listas) for (const p of l) m.set(p.instante, { ...(m.get(p.instante) || {}), ...p });
+  for (const l of listas) for (const p of l) {   // um valor vazio (null) não apaga o que outra fonte já trouxe
+    const o = m.get(p.instante) || {};
+    for (const [k, v] of Object.entries(p)) if (v != null || o[k] == null) o[k] = v;
+    m.set(p.instante, o);
+  }
   return [...m.values()].sort((a, b) => a.instante.localeCompare(b.instante));
 }
 
@@ -175,6 +179,28 @@ function resumo(serie) {
   };
 }
 
+// Dias anteriores de um período, por meia hora: carga verificada (com a MMGD) e programada dos Dados
+// Abertos, e a MMGD programada que o painel já guardou no Supabase (não baixa 30 CSVs de 40 MB do ONS).
+async function anteriores(lista, ini, fim, real) {
+  const porArea = {}; let faltam = 0;
+  if (!real) {
+    for (const a of lista) { porArea[a] = []; for (let d = ini; d <= fim; d = aberta.somaDias(d, 1)) porArea[a].push(...simulado(a, d)); }
+    return { porArea, faltam };
+  }
+  const [mmgdProg, ...porA] = await Promise.all([
+    quieto(() => historico(() => dados.lerMmgdProgramada(ini, fim)), 'MMGD programada do período'),
+    ...lista.map(a => Promise.all([aberta.faixa(aberta.verificada, a, ini, fim), aberta.faixa(aberta.programada, a, ini, fim)])),
+  ]);
+  lista.forEach((a, i) => {
+    const [v, p] = porA[i];
+    faltam = Math.max(faltam, v.faltam);
+    const mp = [];
+    for (const [d, m] of Object.entries(mmgdProg || {})) (m?.[a] || []).forEach((x, k) => mp.push({ instante: fimPatamar(d, k + 1), mmgd_prog: x }));
+    porArea[a] = juntar(v, p, mp);
+  });
+  return { porArea, faltam };
+}
+
 module.exports = async (req, res) => {
   const s = await exigir(req, res); if (!s) return;
 
@@ -183,6 +209,10 @@ module.exports = async (req, res) => {
   const separado = url.searchParams.get('separado') === '1';
   const dia = url.searchParams.get('dia') || new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || isNaN(new Date(dia))) return json(res, 400, { erro: 'dia deve ser AAAA-MM-DD' });
+  // período: `dias` dias terminando em `dia` (1 a 30). O último dia é montado exatamente como na visão de um
+  // dia (minuto a minuto); os anteriores vêm por meia hora (carga verificada e programada dos Dados Abertos).
+  const dias = Math.min(30, Math.max(1, parseInt(url.searchParams.get('dias'), 10) || 1));
+  const ini = aberta.somaDias(dia, 1 - dias);
 
   const t0 = Date.now();
   try {
@@ -208,6 +238,8 @@ module.exports = async (req, res) => {
     };
     const lista = REGIOES[regiao].areas;
     const real = s.modo === 'real';
+    // dias anteriores do período, em paralelo com o dia principal
+    const antes = dias > 1 ? anteriores(lista, ini, aberta.somaDias(dia, -1), real) : null;
     // Programação Diária (MMGD programada) em paralelo com o resto
     const progDia = real && lista.some(a => ESTADOS_PROG.includes(a))
       ? quieto(() => comLimite(programacao(dia), 12000, 'Programação Diária'), 'programação diária') : null;
@@ -251,12 +283,20 @@ module.exports = async (req, res) => {
       const prog = await progDia;
       if (prog) for (const a of Object.keys(porArea)) if (prog.mmgd?.[a]) porArea[a] = juntar(porArea[a], prog.mmgd[a].map((v, i) => ({ instante: fimPatamar(dia, i + 1), mmgd_prog: v })));
     }
+    let faltamDias = 0;
+    if (antes) {
+      const ant = await antes;
+      faltamDias = ant.faltam;
+      for (const a of Object.keys(porArea)) if (ant.porArea[a]?.length) porArea[a] = juntar(ant.porArea[a], porArea[a]);
+    }
     const areas = Object.keys(porArea);
     const fonte = fontes.size === 1 ? [...fontes][0] : fontes.has('tempo_real') ? 'misto' : fontes.has('historico') ? 'historico' : [...fontes][0];
     const mmgdOk = Object.values(porArea).every(sr => sr.some(p => p.mmgd != null));
     const base = { modo: s.modo, fonte_medida: fonte, mmgd_disponivel: mmgdOk, regiao, nome: REGIOES[regiao].nome, areas, dia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 };
+    if (dias > 1) Object.assign(base, { dias, inicio: ini });
     // aviso quando o tempo real do ONS falhou: a tela continua com o que há (último dado bom ou meia hora)
     if (atraso) base.aviso = `O tempo real do ONS não respondeu; mostrando o minuto a minuto de ${Math.max(1, Math.round(atraso / 60e3))} min atrás.`;
+    else if (faltamDias) base.aviso = `O ONS não respondeu para ${faltamDias} dia(s) do período; esses dias ficam em branco. Nova tentativa na próxima atualização.`;
     else if (semTempoReal) base.aviso = 'O tempo real do ONS não respondeu; mostrando a carga verificada por meia hora até ele voltar.';
     if (separado) {   // uma série por área (painel com os três gráficos)
       const por = {};

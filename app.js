@@ -6,6 +6,13 @@ const fmtS = n => n == null ? '–' : (n > 0 ? '+' : '') + num1(n) + ' MW';
 const ZOOM_MIN = 5 * 60e3;   // menor janela do zoom: 5 minutos
 const hora = t => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 const hoje = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);   // dia em Brasília
+const dataCurta = t => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' });
+// rótulo do eixo X: hora; em períodos de vários dias, a data na meia-noite (ou só a data, com marcas de 1 dia ou mais)
+function rotuloX(g, v, ticks) {
+  if (!(g.$dias > 1)) return hora(v);
+  const passo = ticks.length > 1 ? ticks[1].value - ticks[0].value : 864e5;
+  return passo >= 864e5 || hora(v) === '00:00' ? dataCurta(v) : hora(v);
+}
 const somaDias = (dia, k) => new Date(new Date(dia + 'T12:00:00Z').getTime() + k * 864e5).toISOString().slice(0, 10);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -199,6 +206,10 @@ function mostrarPainel(s) {
     $('diaAnt').onclick = () => mudarDia(-1);
     $('diaSeg').onclick = () => mudarDia(1);
     $('diaHoje').onclick = () => { $('dia').value = hoje(); atualizar(); };
+    $('periodo').value = Math.min(30, Math.max(1, +(lido('periodo') || 1)));
+    textoPeriodo();
+    $('periodo').oninput = textoPeriodo;
+    $('periodo').onchange = () => { textoPeriodo(); lembrar('periodo', $('periodo').value); limparMedicao(); atualizar(); };
     $('intervalo').onchange = () => { lembrar('intervalo', $('intervalo').value); agendar(); };
     $('medLimpar').onclick = () => limparMedicao();
     $('sincZoom').checked = lido('sinc') !== '0';
@@ -541,6 +552,13 @@ async function acaoAdm(acao, email) {
   catch (e) { erroEm('erroAdm', e.message); }
 }
 
+// Período da aba Carga: N dias terminando no dia escolhido (1 = só o dia, como sempre foi)
+const periodo = () => Math.min(30, Math.max(1, +$('periodo').value || 1));
+function textoPeriodo() {
+  const n = periodo(), fim = $('dia').value || hoje(), ini = somaDias(fim, 1 - n);
+  const dm = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+  $('periodoTxt').textContent = n === 1 ? '1 dia' : `${n} dias (${dm(ini)} a ${dm(fim)})`;
+}
 const limiteDia = () => aba === 'prog' ? somaDias(hoje(), 1) : hoje();   // a programação de amanhã já existe
 function mudarDia(k) {
   const d = somaDias($('dia').value || hoje(), k);
@@ -668,12 +686,12 @@ function criarGrafico(canvas, cod) {
       interaction: { mode: 'xProximo', intersect: false },
       layout: { padding: { top: 4, right: 6 } },
       scales: {
-        x: { type: 'linear', ticks: { color: mut, callback: v => hora(v), maxRotation: 0, autoSkip: true }, grid: { display: false }, border: { color: borda },
+        x: { type: 'linear', ticks: { color: mut, callback(v, i, t) { return rotuloX(this.chart, v, t); }, maxRotation: 0, autoSkip: true }, grid: { display: false }, border: { color: borda },
              afterBuildTicks: ax => {   // marcas em horários redondos, de 1 min a 6 h conforme o zoom
                const vis = ax.max - ax.min, larg = ax.width || 300;
-               const passos = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360].map(m => m * 60e3);
-               const passo = passos.find(p => vis / p <= Math.max(3, Math.floor(larg / 55))) || 6 * 3600e3;
-               const base = new Date(`${$('dia').value}T00:00:00-03:00`).getTime() || 0, t = [];
+               const passos = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * 60e3);
+               const passo = passos.find(p => vis / p <= Math.max(3, Math.floor(larg / 55))) || 7 * 864e5;
+               const base = ax.chart.$ini ?? (new Date(`${$('dia').value}T00:00:00-03:00`).getTime() || 0), t = [];
                for (let v = base + Math.ceil((ax.min - base) / passo) * passo; v <= ax.max; v += passo) t.push({ value: v });
                ax.ticks = t;
              } },
@@ -693,7 +711,7 @@ function criarGrafico(canvas, cod) {
           backgroundColor: '#062f31', titleColor: '#fff', bodyColor: '#dceeef', padding: 10, cornerRadius: 8, boxPadding: 4,
           titleFont: { weight: '700' },
           callbacks: {
-            title: i => i.length ? hora(i[0].parsed.x) : '',
+            title: i => !i.length ? '' : (i[0].chart.$dias > 1 ? dataCurta(i[0].parsed.x) + ' ' : '') + hora(i[0].parsed.x),
             label: i => ` ${i.dataset.label}: ${fmt(i.parsed.y)}`,
             footer: i => {
               if (SOLOS.includes(i[0]?.chart?.$area)) return '';
@@ -831,6 +849,7 @@ async function atualizar() {
   if (emCurso) return;
   emCurso = true; $('btn').disabled = true; $('btn').classList.add('girando');
   $('diaSeg').disabled = $('dia').value >= limiteDia();
+  textoPeriodo();
   $('dot').className = 'dot load'; $('st').textContent = 'consultando…';
   let cedo = 0;
   try {
@@ -893,14 +912,15 @@ async function atualizar() {
       return;
     }
     const reg = ['AM', 'AP', 'RR'].includes(visao) ? visao : 'AM_AP_RR';
-    const q = `regiao=${reg}&dia=${$('dia').value}` + (visao === 'areas' ? '&separado=1' : '');
+    const per = periodo() > 1 ? `&dias=${periodo()}` : '';
+    const q = `regiao=${reg}&dia=${$('dia').value}${per}` + (visao === 'areas' ? '&separado=1' : '');
     const pede = url => fetch(url, { credentials: 'same-origin' }).then(async r => ({ r, d: await r.json().catch(() => ({})) }));
-    const [{ r, d }, dupla] = await Promise.all([pede('/api/carga?' + q), visao === 'soma' ? pede(`/api/carga?regiao=${par}&dia=${$('dia').value}`) : null]);
+    const [{ r, d }, dupla] = await Promise.all([pede('/api/carga?' + q), visao === 'soma' ? pede(`/api/carga?regiao=${par}&dia=${$('dia').value}${per}`) : null]);
     if (r.status === 401 || dupla?.r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || dupla?.d.erro || 'Sessão expirada. Entre de novo.'); }
     if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
     if (dupla && !dupla.r.ok) throw new Error(dupla.d.erro || `HTTP ${dupla.r.status}`);
     if (dupla) desenhar('DUPLA', dupla.d);
-    if (d.por_area) for (const [cod, x] of Object.entries(d.por_area)) desenhar(cod, { ...x, fonte_medida: d.fonte_medida, mmgd_disponivel: d.mmgd_disponivel });
+    if (d.por_area) for (const [cod, x] of Object.entries(d.por_area)) desenhar(cod, { ...x, fonte_medida: d.fonte_medida, mmgd_disponivel: d.mmgd_disponivel, dias: d.dias, inicio: d.inicio });
     else desenhar(visao === 'soma' ? 'SOMA' : visao, d);
     $('erro').hidden = true;
     $('dot').className = 'dot'; $('st').textContent = `Em dia (${d.latencia_ms} ms)`;
@@ -921,17 +941,18 @@ function desenhar(cod, d) {
   const pts = (d.serie || []).map(p => ({ ...p, x: new Date(p.instante).getTime() }));
   CURVAS.forEach((c, i) => { g.data.datasets[i].data = pts.filter(p => p[c.chave] != null).map(p => ({ x: p.x, y: p[c.chave] })); });
 
-  // limites do dia inteiro; o zoom do usuário é mantido entre atualizações
-  const ini = new Date(`${$('dia').value}T00:00:00-03:00`).getTime();
+  // limites do dia inteiro (ou do período de vários dias); o zoom do usuário é mantido entre atualizações
+  const ini = new Date(`${d.inicio || $('dia').value}T00:00:00-03:00`).getTime();
+  const fimX = new Date(`${$('dia').value}T00:00:00-03:00`).getTime() + 864e5;
   if (!isNaN(ini)) {
-    const novoDia = g.$ini !== undefined && g.$ini !== ini;
-    g.$ini = ini;
-    if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: ini + 864e5, minRange: ZOOM_MIN };
+    const novoDia = g.$ini !== undefined && (g.$ini !== ini || g.$fim !== fimX);
+    g.$ini = ini; g.$fim = fimX; g.$dias = d.dias || 1;
+    if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: fimX, minRange: ZOOM_MIN };
     const z = g.isZoomedOrPanned && g.isZoomedOrPanned() && !novoDia;
     // ao trocar de dia, o plugin de zoom restaura os limites que guardou (os do dia anterior) e troca o
     // objeto de opções do eixo; por isso o eixo é lido de novo depois do reset e o dia é aplicado na sequência
     if (novoDia && g.resetZoom) g.resetZoom('none');
-    if (!z) { const x = g.options.scales.x; x.min = ini; x.max = ini + 864e5; }
+    if (!z) { const x = g.options.scales.x; x.min = ini; x.max = fimX; }
   }
   g.update('none');
 

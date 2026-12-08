@@ -105,7 +105,7 @@
     <section class="barra" aria-label="Filtros">
       <div class="barra-tit" data-so="carga">
         <h1 class="titulo">Carga do Amazonas, Amapá e Roraima</h1>
-        <p class="nota-reg">Hoje: carga medida em tempo real, minuto a minuto, e programada por meia hora. Dias anteriores: carga verificada. Dados do ONS.</p>
+        <p class="nota-reg">Hoje: carga medida em tempo real, minuto a minuto, e programada por meia hora. Dias anteriores: carga verificada. Com o Período acima de 1 dia, os dias antes do escolhido aparecem por meia hora (até 30 dias). Dados do ONS.</p>
       </div>
       <div class="barra-tit" data-so="ger">
         <h1 class="titulo">Geração do subsistema Norte</h1>
@@ -133,6 +133,11 @@
             <span>Seguinte</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <input id="dia" type="date" aria-label="Escolher dia">
+        </div>
+        <div class="periodo" data-so="carga">
+          <label for="periodo">Período</label>
+          <input id="periodo" type="range" min="1" max="30" step="1" value="1" aria-describedby="periodoTxt">
+          <output id="periodoTxt" for="periodo">1 dia</output>
         </div>
         <fieldset class="seg" id="visao" data-so="carga">
           <legend class="sr">Visualização</legend>

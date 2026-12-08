@@ -9,9 +9,9 @@ const cache = new Map();   // url -> { t, lista }
 
 const emCurso = new Map();  // url -> Promise (pedidos iguais em paralelo esperam a mesma busca)
 
-async function baixar(caminho, area, dia) {
-  const url = `${BASE}/${caminho}?dat_inicio=${dia}&dat_fim=${dia}&cod_areacarga=${encodeURIComponent(area)}`;
-  const hoje = dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+async function baixar(caminho, area, dia, fim = dia) {
+  const url = `${BASE}/${caminho}?dat_inicio=${dia}&dat_fim=${fim}&cod_areacarga=${encodeURIComponent(area)}`;
+  const hoje = fim >= new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   const c = cache.get(url);
   if (c && Date.now() - c.t < (hoje ? 60e3 : 600e3)) return c.lista;
   if (!emCurso.has(url)) emCurso.set(url, (async () => {
@@ -38,9 +38,9 @@ const n = v => (v == null || v === '' || isNaN(+v)) ? null : +v;
 const r1 = v => Math.round(v * 10) / 10;
 
 // [{instante, com_mmgd, medida (sem MMGD), mmgd}] só das meias horas já apuradas
-async function verificada(area, dia) {
+async function verificada(area, dia, fim = dia) {
   const out = [], agora = Date.now();
-  for (const r of await baixar('cargaverificada', area, dia)) {
+  for (const r of await baixar('cargaverificada', area, dia, fim)) {
     const t = r.din_referenciautc && Date.parse(r.din_referenciautc);
     const g = n(r.val_cargaglobal), s = n(r.val_cargaglobalsmmgd ?? r.val_cargaglobalsmmg), m = n(r.val_cargammgd);
     if (!t || t > agora + 60e3 || !g) continue;   // futuro ou ainda não apurado (vem 0)
@@ -49,13 +49,30 @@ async function verificada(area, dia) {
   return out.sort((a, b) => a.instante.localeCompare(b.instante));
 }
 
-async function programada(area, dia) {
+async function programada(area, dia, fim = dia) {
   const out = [];
-  for (const r of await baixar('cargaprogramada', area, dia)) {
+  for (const r of await baixar('cargaprogramada', area, dia, fim)) {
     const t = r.din_referenciautc, v = n(r.val_cargaglobalprogramada ?? r.val_cargaprogramada);
     if (t && v != null) out.push({ instante: new Date(t).toISOString(), prevista: v });
   }
   return out;
 }
 
-module.exports = { verificada, programada, BASE };
+// Vários dias (período de até 30 dias): pedidos de até 7 dias, em paralelo. Um bloco que falhar é
+// repartido dia a dia; os dias que ainda assim falharem ficam de fora e são contados em `faltam`.
+const somaDias = (d, k) => new Date(Date.parse(d + 'T12:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+async function faixa(f, area, ini, fim) {
+  const blocos = [];
+  for (let a = ini; a <= fim; a = somaDias(a, 7)) { const b = somaDias(a, 6); blocos.push([a, b < fim ? b : fim]); }
+  let faltam = 0;
+  const partes = await Promise.all(blocos.map(async ([a, b]) => {
+    try { return await f(area, a, b); }
+    catch {
+      const dias = []; for (let d = a; d <= b; d = somaDias(d, 1)) dias.push(d);
+      return (await Promise.all(dias.map(d => f(area, d).catch(() => { faltam++; return []; })))).flat();
+    }
+  }));
+  return Object.assign(partes.flat().sort((x, y) => x.instante.localeCompare(y.instante)), { faltam });
+}
+
+module.exports = { verificada, programada, faixa, somaDias, BASE };

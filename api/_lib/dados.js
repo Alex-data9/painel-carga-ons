@@ -65,6 +65,11 @@ const supabase = {
   async log(n = 200) { return rest('GET', `painel_log?select=t,email,tipo,detalhe,ip&order=t.desc&limit=${n}`); },
   // histórico da carga em tempo real (o ONS só publica o minuto a minuto do dia de hoje)
   async lerProgramacao(dia) { return (await rest('GET', `painel_programacao?select=dados&dia=${eq(dia)}`))[0]?.dados || null; },
+  // só a MMGD programada de vários dias (período): { dia: {AM: [48], ...} }
+  async lerMmgdProgramada(ini, fim) {
+    const l = await rest('GET', `painel_programacao?select=dia,mmgd:dados->mmgd&dia=gte.${encodeURIComponent(ini)}&dia=lte.${encodeURIComponent(fim)}`);
+    return Object.fromEntries((l || []).filter(x => x.mmgd).map(x => [x.dia, x.mmgd]));
+  },
   async salvarProgramacao(dia, d) { return upsert('painel_programacao', { dia, dados: d, atualizado: new Date().toISOString() }, 'dia'); },
   async lerMinutos(area, dia) { return (await rest('GET', `painel_carga_minuto?select=pontos&area=${eq(area)}&dia=${eq(dia)}`))[0]?.pontos || null; },
   async salvarMinutos(area, dia, pontos) {
@@ -92,6 +97,7 @@ const local = {
   async log(n = 200) { return M.log.slice(0, n); },
   async lerProgramacao(dia) { return M.programacao.get(dia) || null; },
   async salvarProgramacao(dia, d) { M.programacao.set(dia, d); },
+  async lerMmgdProgramada(ini, fim) { return Object.fromEntries([...M.programacao].filter(([d, x]) => d >= ini && d <= fim && x?.mmgd).map(([d, x]) => [d, x.mmgd])); },
   async lerMinutos(area, dia) { return M.minutos.get(area + dia) || null; },
   async salvarMinutos(area, dia, pontos) { M.minutos.set(area + dia, juntarMinutos(M.minutos.get(area + dia), pontos)); },
 };
