@@ -26,6 +26,7 @@ const AREAS = {
   CZG: { nome: 'Cruzamento', cod: 'Cruzamento (MW)', cor: '#8a7fbf' },
   CZP: { nome: 'Indicadores', cod: 'Indicadores (%)', cor: '#8a7fbf' },
   PRG: { nome: 'Geração programada', cod: 'Programação', cor: '#e25839' },
+  INQ: { nome: 'Inequações', cod: 'Validação elétrica', cor: '#3f7fa6' },
 };
 // combinações de duas áreas do gráfico personalizado (visão Soma)
 const PARES = { AM_RR: ['AM', 'RR'], AM_AP: ['AM', 'AP'], AP_RR: ['AP', 'RR'] };
@@ -36,8 +37,8 @@ function definirPar(p) {
   Object.assign(AREAS.DUPLA, { nome: `${AREAS[a].nome} + ${AREAS[b].nome}`, cod: `Soma ${a} + ${b}` });
 }
 definirPar(lido('par'));
-const SOLOS = ['GER', 'CZG', 'CZP', 'PRG'];   // gráficos fora da aba Carga (não são recriados por montarPaineis)
-const grupo = c => c === 'GER' ? 'ger' : c === 'PRG' ? 'prog' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
+const SOLOS = ['GER', 'CZG', 'CZP', 'PRG', 'INQ'];   // gráficos fora da aba Carga (não são recriados por montarPaineis)
+const grupo = c => c === 'GER' ? 'ger' : c === 'PRG' ? 'prog' : c === 'INQ' ? 'inq' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
 const pct1 = n => n == null || !isFinite(n) ? '–' : n.toFixed(1).replace('.', ',') + '%';
 const CURVAS = [
   { chave: 'medida', rotulo: 'Carga medida' },
@@ -226,15 +227,17 @@ function mostrarPainel(s) {
     prgEst = ['TODOS', 'AM', 'AP', 'RR'].includes(lido('prgEst')) ? lido('prgEst') : 'TODOS';
     $('prg-' + prgEst).checked = true;
     document.querySelectorAll('input[name=prgEst]').forEach(i => i.onchange = () => { prgEst = i.value; lembrar('prgEst', prgEst); limparMedicao(); if (ultimaProg) desenharPrg(ultimaProg); });
-    document.querySelectorAll('#secGer .zb, #secCruz .zb, #secProg .zb').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#secGer .zb, #secCruz .zb, #secProg .zb, #secInq .zb').forEach(b => b.onclick = () => {
       const g = graficos[b.closest('.area').dataset.area]; if (!g?.zoom) return;
       if (b.dataset.z === 'reset') g.resetZoom(); else g.zoom(b.dataset.z === 'in' ? 1.5 : 1 / 1.5);
       sincronizar(g);
     });
+    $('inqEnviar').onclick = () => enviarCsvInq();
+    $('inqBuscar').onclick = () => buscarSintegre();
     $('formAdm').onsubmit = ev => { ev.preventDefault(); acaoAdm('liberar', $('admEmail').value); };
     $('admBloquear').onclick = () => acaoAdm('bloquear', $('admEmail').value);
     const salva = lido('aba');
-    mudarAba(['ger', 'cruz', 'prog'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
+    mudarAba(['ger', 'cruz', 'prog', 'inq'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
   }
   atualizar();
 }
@@ -406,6 +409,180 @@ function desenharPrg(d) {
   if (!linhas.length) { const tr = document.createElement('tr'); celula(tr, d.vazio || 'Nenhuma usina programada.', 'vazio').colSpan = 7; tb.append(tr); }
 }
 
+// ---------- Validação elétrica (PDO-VAL): % de uso das inequações por meia hora ----------
+// Os dados vêm da rotina do PC (lê os PDFs do SINtegre) ou da carga manual de CSV; /api/inequacoes devolve
+// linhas {dia, inequacao, hora (início da meia hora), valor, lim_inf, lim_sup, perc}.
+const CORES_INQ = ['#2b7bbd', '#e25839', '#8a7fbf', '#12a39a', '#f2a900', '#6f9a00', '#c0508a', '#7a8a8c'];
+const COR_LIMITE = '#5aa02c';
+let ultimaInq = null;
+let inqSel = new Set((lido('inq-sel') || 'XGJP,JPOR').split(',').filter(Boolean));
+const instInq = l => Date.parse(`${l.dia}T${l.hora}:00-03:00`);
+const pct = n => n == null || !isFinite(n) ? '–' : n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+
+function graficoInq() {
+  if (graficos.INQ) return graficos.INQ;
+  const g = criarGrafico($('inqGraf'), 'INQ');
+  if (!window.Chart) return (graficos.INQ = g);
+  g.data.datasets = [];
+  const y = g.options.scales.y;
+  y.grace = '4%'; y.min = undefined; y.suggestedMin = 50; y.suggestedMax = 105;
+  y.ticks.callback = v => v.toLocaleString('pt-BR') + '%';
+  y.title.text = '% de uso';
+  g.options.plugins.tooltip.callbacks.label = i => ` ${i.dataset.label}: ${pct(i.parsed.y)}`;
+  g.options.plugins.tooltip.callbacks.footer = () => '';
+  g.options.plugins.legend.labels.filter = () => true;
+  return (graficos.INQ = g);
+}
+
+function chipsInq(lista) {
+  const box = $('inqSel'); box.textContent = '';
+  if (!lista.length) return;
+  // se nenhuma das escolhidas existe nos dados, mostra as duas primeiras
+  if (![...inqSel].some(q => lista.includes(q))) inqSel = new Set(lista.slice(0, 2));
+  lista.forEach((q, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.dataset.inq = q;
+    b.setAttribute('aria-pressed', String(inqSel.has(q)));
+    const sw = document.createElement('i'); sw.className = 'chip-sw'; sw.style.setProperty('--c', CORES_INQ[i % CORES_INQ.length]);
+    b.append(sw, q);
+    b.onclick = () => { if (inqSel.has(q)) inqSel.delete(q); else inqSel.add(q); lembrar('inq-sel', [...inqSel].join(',')); limparMedicao(); desenharInq(ultimaInq); };
+    box.append(b);
+  });
+}
+
+function desenharInq(d) {
+  if (!d) return;
+  const g = graficoInq();
+  const lista = d.inequacoes || [];
+  chipsInq(lista);
+  const sel = lista.filter(q => inqSel.has(q));
+  const por = {};
+  for (const l of d.linhas || []) if (inqSel.has(l.inequacao)) (por[l.inequacao] ||= []).push(l);
+  const ini = new Date(`${d.inicio || d.dia}T00:00:00-03:00`).getTime(), fimX = new Date(`${d.dia}T00:00:00-03:00`).getTime() + 864e5;
+  if (window.Chart && g.data) {
+    g.data.datasets = [
+      ...sel.map(q => { const c = CORES_INQ[lista.indexOf(q) % CORES_INQ.length]; return { label: q, data: (por[q] || []).map(l => ({ x: instInq(l), y: l.perc })), borderColor: c, backgroundColor: c, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .2 }; }),
+      { label: 'Limite', data: [{ x: ini, y: 100 }, { x: fimX, y: 100 }], borderColor: COR_LIMITE, backgroundColor: COR_LIMITE, borderWidth: 2, pointRadius: 0, pointHoverRadius: 0, tension: 0 },
+    ];
+    const novo = g.$ini !== undefined && (g.$ini !== ini || g.$fim !== fimX);
+    g.$ini = ini; g.$fim = fimX; g.$dias = d.dias || 1;
+    if (g.options.plugins?.zoom) g.options.plugins.zoom.limits.x = { min: ini, max: fimX, minRange: ZOOM_MIN };
+    if (novo && g.resetZoom) g.resetZoom('none');
+    if (novo || !(g.isZoomedOrPanned && g.isZoomedOrPanned())) { const x = g.options.scales.x; x.min = ini; x.max = fimX; }
+    g.update('none');
+  }
+  const dm = x => x.split('-').reverse().join('/');
+  $('inqCod').textContent = (d.dias > 1 ? `${dm(d.inicio)} a ${dm(d.dia)}` : dm(d.dia)) + ' · por meia hora';
+
+  // cartões: por inequação escolhida, pico, média e meias horas no limite (≥ 100%)
+  const box = $('inqCards'); box.textContent = '';
+  for (const q of sel) {
+    const ls = por[q] || []; if (!ls.length) continue;
+    const pico = ls.reduce((a, l) => l.perc > a.perc ? l : a);
+    const media = ls.reduce((a, l) => a + l.perc, 0) / ls.length, noLim = ls.filter(l => l.perc >= 100).length;
+    const m = document.createElement('div'); m.className = 'm' + (pico.perc >= 100 ? ' m-dest' : '');
+    const k = document.createElement('span'); k.className = 'k';
+    const sw = document.createElement('i'); sw.className = 'sw'; sw.style.background = CORES_INQ[lista.indexOf(q) % CORES_INQ.length]; k.append(sw, `${q}: pico`);
+    const b = document.createElement('b'); b.textContent = pct(pico.perc);
+    const sm = document.createElement('small'); sm.textContent = `${d.dias > 1 ? dm(pico.dia).slice(0, 5) + ' ' : ''}${pico.hora} · média ${pct(media)} · ${noLim} meia(s) hora(s) ≥ 100%`;
+    m.append(k, b, sm); box.append(m);
+  }
+  const semDados = !(d.linhas || []).length;
+  $('inqRef').textContent = semDados
+    ? `Ainda não há inequações ${d.dias > 1 ? 'neste período' : 'para ' + dm(d.dia)}. O painel busca o PDF da Validação Elétrica no SINtegre todo dia por volta das 20h30; o dia seguinte aparece quando o ONS publica.` + (d.ultimo_dia ? '' : '')
+    : `${d.modo !== 'real' ? 'Dados simulados. ' : ''}Horário no início da meia hora. % de uso = valor ÷ limite.` + (d.ultimo_dia ? ` Último dia com dados: ${dm(d.ultimo_dia)}.` : '');
+
+  // tabela: um dia = cada meia hora; vários dias = pico de cada dia
+  const th = $('tabInq').tHead, tb = $('tabInq').tBodies[0]; th.textContent = ''; tb.textContent = '';
+  const trh = document.createElement('tr');
+  const cab = (t, cls) => { const c = document.createElement('th'); c.textContent = t; if (cls) c.className = cls; trh.append(c); };
+  const umDia = !(d.dias > 1);
+  cab(umDia ? 'Hora' : 'Dia');
+  for (const q of sel) { cab(`${q} (%)`, 'num'); if (umDia) { cab(`${q} valor`, 'num'); cab(`${q} limite`, 'num'); } }
+  th.append(trh);
+  const num1 = n => n == null ? '–' : n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const tdPct = (tr, v) => { const td = celula(tr, pct(v), 'num'); if (v >= 100) td.classList.add('acima'); };
+  if (umDia) {
+    const idx = {}; for (const q of sel) for (const l of por[q] || []) idx[q + l.hora] = l;
+    const horas = [...new Set(sel.flatMap(q => (por[q] || []).map(l => l.hora)))].sort();
+    for (const h of horas) {
+      const tr = document.createElement('tr'); celula(tr, h);
+      for (const q of sel) { const l = idx[q + h]; tdPct(tr, l?.perc); celula(tr, num1(l?.valor), 'num'); celula(tr, num1(l?.lim_sup), 'num'); }
+      tb.append(tr);
+    }
+    $('inqTabTit').textContent = 'Valores por meia hora'; $('inqTabNota').textContent = 'Valor verificado na programação e limite superior da inequação. Em vermelho, meias horas no limite ou acima.';
+  } else {
+    const dias = [...new Set(sel.flatMap(q => (por[q] || []).map(l => l.dia)))].sort().reverse();
+    for (const dd of dias) {
+      const tr = document.createElement('tr'); celula(tr, dm(dd));
+      for (const q of sel) { const ls = (por[q] || []).filter(l => l.dia === dd); tdPct(tr, ls.length ? Math.max(...ls.map(l => l.perc)) : null); }
+      tb.append(tr);
+    }
+    $('inqTabTit').textContent = 'Pico de cada dia'; $('inqTabNota').textContent = 'Maior % de uso do dia. Para ver cada meia hora, volte o período para 1 dia.';
+  }
+  if (!tb.childElementCount) { const tr = document.createElement('tr'); celula(tr, 'Sem dados.', 'vazio').colSpan = Math.max(1, trh.childElementCount); tb.append(tr); }
+}
+
+// carga manual de CSV (só administrador): lê no navegador e envia em partes de até 5000 linhas
+function lerCsvInq(txt) {
+  const ls = txt.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+  if (ls.length < 2) throw new Error('O arquivo não tem linhas de dados.');
+  const sep = ls[0].includes(';') ? ';' : ',';
+  const norm = t => t.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/["']/g, '');
+  const APELIDOS = { dia: ['dia', 'data', 'data_documento'], inequacao: ['inequacao', 'id_inequacao'], hora: ['hora', 'horario', 'data_hora'], valor: ['valor', 'valor_verificado'],
+    lim_inf: ['lim_inf', 'limite_inferior', 'valor_limite_inferior'], lim_sup: ['lim_sup', 'limite_superior', 'valor_limite_superior'], perc: ['perc', 'percentual', 'percentual_uso', 'percentual_limite_superior'] };
+  const cab = ls[0].split(sep).map(norm), col = {};
+  for (const [k, ap] of Object.entries(APELIDOS)) { const i = cab.findIndex(c => ap.includes(c)); if (i >= 0) col[k] = i; }
+  for (const k of ['dia', 'inequacao', 'hora']) if (col[k] == null) throw new Error(`Falta a coluna "${k}" no cabeçalho.`);
+  return ls.slice(1).map(l => {
+    const f = l.split(sep).map(x => x.trim().replace(/^"|"$/g, ''));
+    const o = {}; for (const [k, i] of Object.entries(col)) o[k] = f[i] ?? '';
+    const br = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(o.dia); if (br) o.dia = `${br[3]}-${br[2]}-${br[1]}`;
+    o.dia = o.dia.slice(0, 10);
+    const h = /(\d{1,2}):(\d{2})/.exec(o.hora); if (h) o.hora = `${h[1].padStart(2, '0')}:${h[2]}`;
+    return o;
+  });
+}
+async function enviarCsvInq() {
+  const f = $('inqArquivo').files[0], msg = $('inqCargaMsg');
+  if (!f) { msg.textContent = 'Escolha um arquivo .csv.'; return; }
+  let linhas;
+  try { linhas = lerCsvInq(await f.text()); } catch (e) { msg.textContent = e.message; return; }
+  $('inqEnviar').disabled = true;
+  try {
+    let n = 0;
+    for (let i = 0; i < linhas.length; i += 5000) {
+      msg.textContent = `Enviando ${Math.min(i + 5000, linhas.length).toLocaleString('pt-BR')} de ${linhas.length.toLocaleString('pt-BR')} linhas…`;
+      const r = await fetch('/api/inequacoes', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ linhas: linhas.slice(i, i + 5000) }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error((d.erro || `HTTP ${r.status}`) + (d.detalhes ? ' ' + d.detalhes.slice(0, 5).join('; ') : '') + (n ? ` (${n} linhas já gravadas antes desta parte)` : ''));
+      n += d.gravadas;
+    }
+    msg.textContent = `${n.toLocaleString('pt-BR')} linhas gravadas.`;
+    $('inqArquivo').value = '';
+    atualizar();
+  } catch (e) { msg.textContent = e.message; }
+  finally { $('inqEnviar').disabled = false; }
+}
+
+// busca manual no SINtegre do dia mostrado (só administrador)
+async function buscarSintegre() {
+  const msg = $('inqBuscarMsg'), b = $('inqBuscar'), dia = $('dia').value || hoje();
+  b.disabled = true; msg.textContent = `Buscando o PDO-VAL de ${dia.split('-').reverse().join('/')} no SINtegre…`;
+  try {
+    const r = await fetch(`/api/cron/pdoval?dia=${dia}&forcar=1`, { credentials: 'same-origin' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
+    const x = (d.resultado || [])[0] || {};
+    msg.textContent = x.status === 'ok' ? `PDF lido: ${Object.entries(x.meias_horas || {}).map(([q, n]) => `${q} ${n} meias horas`).join(', ')}.`
+      : x.status === 'não publicado' ? 'O ONS ainda não publicou o PDF deste dia.'
+      : x.status === 'tabela não encontrada' ? 'Baixei o PDF, mas não achei as tabelas de XGJP/JPOR. O texto das páginas ficou guardado para ajustar a leitura.'
+      : `Não deu certo: ${x.erro || x.status || 'sem resposta'}`;
+    if (x.status === 'ok') atualizar();
+  } catch (e) { msg.textContent = e.message; }
+  finally { b.disabled = false; }
+}
+
 // ---------- Cruzamento: geração do Norte × carga de AM + AP + RR ----------
 // Hoje tudo vem minuto a minuto (geração e carga do Norte, carga de AM, AP e RR em tempo real),
 // então os pontos são casados pelo mesmo minuto, sem médias nem deslocamento de intervalo.
@@ -559,7 +736,7 @@ function textoPeriodo() {
   const dm = d => d.slice(8, 10) + '/' + d.slice(5, 7);
   $('periodoTxt').textContent = n === 1 ? '1 dia' : `${n} dias (${dm(ini)} a ${dm(fim)})`;
 }
-const limiteDia = () => aba === 'prog' ? somaDias(hoje(), 1) : hoje();   // a programação de amanhã já existe
+const limiteDia = () => aba === 'prog' || aba === 'inq' ? somaDias(hoje(), 1) : hoje();   // a programação de amanhã já existe
 function mudarDia(k) {
   const d = somaDias($('dia').value || hoje(), k);
   if (d > limiteDia()) return;
@@ -878,6 +1055,21 @@ async function atualizar() {
       sucesso();
       $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
       $('regs').textContent = 'fonte: ONS, Dados Abertos, Programação Diária';
+      return;
+    }
+    if (aba === 'inq') {
+      const per = periodo() > 1 ? `&dias=${periodo()}` : '';
+      const r = await fetch(`/api/inequacoes?dia=${$('dia').value}${per}`, { credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 401) { emCurso = false; $('btn').disabled = false; $('btn').classList.remove('girando'); return mostrarLogin(d.erro || 'Sessão expirada. Entre de novo.'); }
+      if (!r.ok) throw new Error(d.erro || `HTTP ${r.status}`);
+      ultimaInq = d; desenharInq(d);
+      $('inqCarga').hidden = papel !== 'admin';
+      $('erro').hidden = true;
+      $('dot').className = 'dot'; $('st').textContent = d.linhas.length ? `Em dia (${d.latencia_ms} ms)` : 'Sem dados';
+      sucesso();
+      $('consulta').textContent = `consultado às ${new Date().toLocaleTimeString('pt-BR')}`;
+      $('regs').textContent = 'fonte: ONS, SINtegre, PDO-VAL (Validação Elétrica da Programação)';
       return;
     }
     if (aba === 'adm') {

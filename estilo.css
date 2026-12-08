@@ -335,7 +335,7 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 .aba:hover { color: var(--tinta); }
 .aba[aria-selected="true"] { color: var(--tinta); border-bottom-color: var(--ambar); }
 /* data-so lista as abas em que o elemento aparece (ex.: "carga prog") */
-.conteudo[data-aba="carga"] [data-so]:not([data-so~="carga"]), .conteudo[data-aba="ger"] [data-so]:not([data-so~="ger"]), .conteudo[data-aba="cruz"] [data-so]:not([data-so~="cruz"]), .conteudo[data-aba="adm"] [data-so]:not([data-so~="adm"]), .conteudo[data-aba="prog"] [data-so]:not([data-so~="prog"]) { display: none !important; }
+.conteudo[data-aba="carga"] [data-so]:not([data-so~="carga"]), .conteudo[data-aba="ger"] [data-so]:not([data-so~="ger"]), .conteudo[data-aba="cruz"] [data-so]:not([data-so~="cruz"]), .conteudo[data-aba="adm"] [data-so]:not([data-so~="adm"]), .conteudo[data-aba="prog"] [data-so]:not([data-so~="prog"]), .conteudo[data-aba="inq"] [data-so]:not([data-so~="inq"]) { display: none !important; }
 .conteudo[data-aba="adm"] .medicao, .conteudo[data-aba="adm"] .campo-inline, .conteudo[data-aba="adm"] .status .regs { display: none; }
 
 /* Login por código */
@@ -422,3 +422,16 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 .tabela th.num { text-align: right; }
 .tabela td.num { text-align: right; white-space: nowrap; }
 .tabela td .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+/* ---------- Inequações (validação elétrica) ---------- */
+#secInq .cartao { padding: 16px 18px; }
+#secInq .cartao h2 { margin: 0 0 4px; font-size: 16px; }
+#secInq .inq-sel { margin-top: 8px; }
+#secInq .tabela { max-height: 520px; overflow: auto; }
+.tabela td.acima { color: var(--erro); font-weight: 700; }
+.inq-arq { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.inq-arq input[type=file] { max-width: 100%; font: inherit; font-size: 14px; }
+#secInq .area { min-width: 0; }
+#secInq .area-top > div:first-child { min-width: 0; flex: 1 1 220px; }
+#secInq { grid-template-columns: minmax(0, 1fr); }
+#secInq > * { min-width: 0; }

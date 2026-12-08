@@ -99,6 +99,7 @@
       <button id="aba-ger" class="aba" role="tab" type="button" aria-selected="false" data-aba="ger">Geração Norte</button>
         <button id="aba-cruz" class="aba" role="tab" type="button" aria-selected="false" data-aba="cruz">Cruzamento</button>
         <button id="aba-prog" class="aba" role="tab" type="button" aria-selected="false" data-aba="prog">Programação</button>
+        <button id="aba-inq" class="aba" role="tab" type="button" aria-selected="false" data-aba="inq">Inequações</button>
         <button id="aba-adm" class="aba" role="tab" type="button" aria-selected="false" data-aba="adm" hidden>Acessos</button>
     </div>
 
@@ -119,12 +120,16 @@
         <h1 class="titulo">Geração programada de AM, AP e RR</h1>
         <p class="nota-reg">Programação Diária do ONS: geração programada de cada usina e MMGD programada, por meia hora. A programação de amanhã sai por volta das 18 h.</p>
       </div>
+      <div class="barra-tit" data-so="inq">
+        <h1 class="titulo">Validação elétrica: inequações</h1>
+        <p class="nota-reg">Percentual de uso de cada inequação por meia hora, da Validação Elétrica da Programação (PDO-VAL) do ONS. 100% é o limite.</p>
+      </div>
       <div class="barra-tit" data-so="adm">
         <h1 class="titulo">Acessos ao painel</h1>
         <p class="nota-reg" id="admRegra"></p>
       </div>
       <div class="filtros">
-        <div class="diaNav" role="group" aria-label="Dia" data-so="carga prog">
+        <div class="diaNav" role="group" aria-label="Dia" data-so="carga prog inq">
           <button id="diaAnt" class="btn btn-sec btn-ico" type="button" aria-label="Dia anterior">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Anterior</span>
           </button>
@@ -134,7 +139,7 @@
           </button>
           <input id="dia" type="date" aria-label="Escolher dia">
         </div>
-        <div class="periodo" data-so="carga">
+        <div class="periodo" data-so="carga inq">
           <label for="periodo">Período</label>
           <input id="periodo" type="range" min="1" max="30" step="1" value="1" aria-describedby="periodoTxt">
           <output id="periodoTxt" for="periodo">1 dia</output>
@@ -258,6 +263,45 @@
           <thead><tr><th>Usina</th><th>Estado</th><th>Fonte</th><th>Modalidade</th><th class="num">Na meia hora</th><th class="num">Máxima</th><th class="num">Energia no dia</th></tr></thead>
           <tbody></tbody>
         </table></div>
+      </div>
+    </section>
+
+    <section id="secInq" class="paineis um" aria-label="Inequações da validação elétrica" data-so="inq">
+      <article class="area" data-area="INQ" style="--cor-area: #3f7fa6">
+        <header class="area-top">
+          <div>
+            <h2 class="area-nome">Percentual de uso</h2><span class="area-cod" id="inqCod">Por meia hora</span>
+            <div class="linhas inq-sel" id="inqSel" role="group" aria-label="Inequações no gráfico (clique para ligar ou desligar)"></div>
+          </div>
+          <div class="zoom" role="group" aria-label="Zoom do gráfico">
+            <button class="zb" data-z="out" type="button" aria-label="Diminuir zoom">−</button>
+            <button class="zb" data-z="in" type="button" aria-label="Aumentar zoom">+</button>
+            <button class="zb zr" data-z="reset" type="button">Dia inteiro</button>
+          </div>
+        </header>
+        <div class="info">
+          <div class="metricas" id="inqCards"></div>
+          <p class="ref" id="inqRef"></p>
+        </div>
+        <div class="chart"><canvas id="inqGraf" role="img" aria-label="Percentual de uso das inequações por meia hora, com a linha do limite de 100%"></canvas></div>
+      </article>
+      <div class="cartao">
+        <h2 id="inqTabTit">Valores</h2>
+        <p class="mut" id="inqTabNota"></p>
+        <div class="tabela"><table id="tabInq"><thead></thead><tbody></tbody></table></div>
+      </div>
+      <div class="cartao" id="inqCarga" hidden>
+        <h2>Buscar no SINtegre</h2>
+        <p class="mut">O painel baixa e lê o PDF do PDO-VAL sozinho todo dia por volta das 20h30. Use o botão para buscar agora o dia mostrado acima (por exemplo, quando o ONS publicou mais tarde).</p>
+        <div class="inq-arq"><button class="btn" id="inqBuscar" type="button">Buscar dia mostrado</button></div>
+        <p class="ref" id="inqBuscarMsg" role="status"></p>
+        <h2>Carregar CSV</h2>
+        <p class="mut">Para o histórico (dias antes do painel existir) ou se a busca automática falhar. Colunas (separador <code>;</code> ou <code>,</code>, com cabeçalho): <code>dia;inequacao;hora;valor;lim_inf;lim_sup;perc</code>. <code>dia</code> em AAAA-MM-DD ou DD/MM/AAAA, <code>hora</code> no início da meia hora (00:00 a 23:30), <code>perc</code> em % (99,65). Sem <code>perc</code>, o painel calcula valor ÷ lim_sup. Um dia enviado de novo substitui o anterior.</p>
+        <div class="inq-arq">
+          <input type="file" id="inqArquivo" accept=".csv,text/csv">
+          <button class="btn" id="inqEnviar" type="button">Enviar</button>
+        </div>
+        <p class="ref" id="inqCargaMsg" role="status"></p>
       </div>
     </section>
 

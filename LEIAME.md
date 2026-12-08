@@ -48,6 +48,10 @@ Sem login: botão "Ver demonstração" mostra dados SIMULADOS (desligue com `DEM
 - `GET /api/carga?regiao=AM_AP_RR&dia=AAAA-MM-DD&separado=1` devolve uma série por área.
 - Aba **Programação**: geração programada de cada usina de AM, AP e RR por meia hora (áreas empilhadas por fonte) e a MMGD programada, com filtro AM + AP + RR / AM / AP / RR (salvo no navegador), cartões na meia hora atual (ou na de maior geração, em outros dias) e tabela das usinas (na meia hora, máxima e energia no dia). Permite ver o dia seguinte, que o ONS publica por volta das 18 h da véspera. `GET /api/programacao?dia=AAAA-MM-DD` (404 quando ainda não publicada).
   - O CSV do ONS tem uns 40 MB com o SIN inteiro; o servidor lê em fluxo e guarda só AM, AP e RR no Supabase (tabela `painel_programacao`, uma linha por dia, uns 8 KB). Um cron diário (`/api/cron/programacao`, 20 h de Brasília) guarda o dia seguinte e o de hoje; se ele ainda não tiver rodado, a primeira consulta do dia baixa e guarda.
+- Aba **Inequações** (Validação Elétrica da Programação, PDO-VAL): % de uso de cada inequação (XGJP e JPOR) por meia hora, com a linha do limite em 100%, cartões (pico, média e meias horas ≥ 100%) e tabela; aceita o dia seguinte e a barra Período (1 a 30 dias; com mais de um dia a tabela mostra o pico de cada dia). `GET /api/inequacoes?dia=AAAA-MM-DD[&dias=N]`. Dados na tabela `painel_inequacoes` do Supabase (dia, inequação, hora no início da meia hora, valor, limites, %).
+  - **Busca automática**: o ONS só publica em PDF (`VAL_PDES_AAAAMMDD.pdf`) no SINtegre, com login. O cron `/api/cron/pdoval` (20h30 de Brasília) entra no SINtegre com a conta de serviço (formulário de login do próprio ONS, sem Microsoft), baixa o PDF de amanhã, hoje e ontem (pula dias já gravados), lê as tabelas das inequações (`api/_lib/pdoval.js`, com `pdfjs-dist`) e grava. Se o ONS recusar a senha, fica 30 min sem tentar para não bloquear a conta. Cada leitura guarda em `painel_pdoval_debug` o texto das páginas que citam as inequações, para ajustar a leitura se o formato do PDF mudar.
+  - O administrador tem, na própria aba, o botão **Buscar dia mostrado** e pode ver os passos do acesso em `/api/cron/pdoval?dia=AAAA-MM-DD&diag=1` (só host, caminho e status; nunca usuário, senha ou cookie).
+  - Também aceita CSV (cartão "Carregar CSV", só administrador) e envio por outra rotina: `POST /api/inequacoes` com `Authorization: Bearer <INEQ_CHAVE>` e `{ linhas: [{dia, inequacao, hora, valor, lim_inf, lim_sup, perc}] }`, até 5000 linhas por envio, tudo ou nada.
 
 ## Regiões
 Os dicionários de dados do ONS (Carga Verificada e Carga Programada) listam AM, AP e RR como áreas de carga (`cod_areacarga`).
@@ -58,10 +62,13 @@ A opção "soma" junta as três por horário, só quando as três têm o dado.
 - `api/acesso/codigo.js`, `api/acesso/entrar.js`: login por código no e-mail
 - `api/admin.js`: aba Acessos (só administrador)
 - `api/login.js` (só demonstração), `api/logout.js`, `api/sessao.js`, `api/carga.js`, `api/geracao.js`, `api/programacao.js`
-- `api/cron/carga.js`, `api/cron/programacao.js`: rotinas diárias (histórico minuto a minuto e Programação Diária)
+- `api/inequacoes.js`: aba Inequações (leitura e carga de CSV)
+- `api/cron/carga.js`, `api/cron/programacao.js`, `api/cron/pdoval.js`: rotinas diárias (histórico minuto a minuto, Programação Diária e PDO-VAL do SINtegre)
+- `api/_lib/sintegre.js` (acesso ao SINtegre sem navegador) e `api/_lib/pdoval.js` (leitura do PDF)
 - `api/_lib/`: sessão em cookie, regras de acesso, banco (Supabase), envio de e-mail, cliente da API do ONS, lista de regiões
 - `supabase/esquema.sql`: tabelas do controle de acesso, do histórico minuto a minuto e da programação
-- `vercel.json`: região gru1 (São Paulo), cabeçalhos de segurança e os dois crons
+- `vercel.json`: região gru1 (São Paulo), cabeçalhos de segurança e os três crons
+- `package.json`: única dependência, `pdfjs-dist` (leitura do PDF no servidor)
 
 ## Variáveis de ambiente
 Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas secretas). Localmente: arquivo `.env.local` (ignorado pelo git; modelo em `.env.example`).
@@ -81,7 +88,13 @@ Na Vercel: projeto > Settings > Environment Variables (marque **Sensitive** nas 
 | `RESEND_API_KEY` | sim* | **sim** | alternativa ao SMTP, quando houver domínio verificado no Resend |
 
 \* Use o SMTP (Gmail) **ou** o Resend.
+| `CRON_SECRET` | sim** | **sim** | texto aleatório (32+ caracteres); a Vercel envia sozinha nos crons |
+| `SINTEGRE_USUARIO`, `SINTEGRE_SENHA` | não | **sim** (a senha) | conta do SINtegre para o PDO-VAL, se for outra; sem elas, usa `ONS_USUARIO` / `ONS_SENHA` |
+| `INEQ_CHAVE` | não | **sim** | chave (24+ caracteres) para outra rotina enviar inequações por `POST /api/inequacoes` |
+| `PDOVAL_INEQUACOES` | não | não | inequações lidas do PDF, padrão `XGJP,JPOR` |
+
+\*\* Sem `CRON_SECRET` o cron do PDO-VAL não roda (só o administrador pelo botão), porque ele faz login no SINtegre.
 | `ADMIN_EMAILS` | não | não | administradores, separados por vírgula |
 | `DOMINIOS_PERMITIDOS` | não | não | padrão `eneva.com.br` |
 | `DEMO_HABILITADA` | não | não | `0` desliga a demonstração |
-| `ONS_BASE_URL`, `GERACAO_BASE_URL`, `CARGA_ABERTA_URL`, `PROGRAMACAO_BASE_URL` | não | não | só para testes |
+| `ONS_BASE_URL`, `GERACAO_BASE_URL`, `CARGA_ABERTA_URL`, `PROGRAMACAO_BASE_URL`, `SINTEGRE_URL` | não | não | só para testes |

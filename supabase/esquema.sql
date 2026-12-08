@@ -65,3 +65,28 @@ create table if not exists public.painel_programacao (
 );
 alter table public.painel_programacao enable row level security;
 revoke all on public.painel_programacao from anon, authenticated;
+
+-- Validação Elétrica (PDO-VAL): % de uso das inequações por meia hora, enviado pela rotina do PC
+-- (script Python que lê os PDFs VAL_PDES_*.pdf) ou pela carga manual de CSV no painel.
+create table if not exists public.painel_inequacoes (
+  dia date not null,
+  inequacao text not null,
+  hora text not null check (hora ~ '^([01][0-9]|2[0-3]):(00|30)$'),   -- início da meia hora
+  valor double precision,
+  lim_inf double precision,
+  lim_sup double precision,
+  perc double precision,                                               -- % de uso (100 = no limite)
+  atualizado timestamptz not null default now(),
+  primary key (dia, inequacao, hora)
+);
+alter table public.painel_inequacoes enable row level security;
+
+-- PDO-VAL: o que a leitura automática achou em cada PDF (páginas das inequações em texto), para conferência.
+create table if not exists painel_pdoval_debug (
+  dia date primary key,
+  status text not null,
+  linhas int not null default 0,
+  paginas jsonb,
+  atualizado timestamptz not null default now()
+);
+alter table painel_pdoval_debug enable row level security;

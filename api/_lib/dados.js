@@ -33,7 +33,7 @@ const eq = v => 'eq.' + encodeURIComponent(v);
 const upsert = (tabela, linha, chave = 'email') => rest('POST', `${tabela}?on_conflict=${chave}`, linha, { Prefer: 'resolution=merge-duplicates,return=minimal' });
 
 // ---- memória (mesma interface) ----
-const M = { usuarios: new Map(), regras: new Map(), codigos: new Map(), envios: [], log: [], minutos: new Map(), programacao: new Map() };
+const M = { usuarios: new Map(), regras: new Map(), codigos: new Map(), envios: [], log: [], minutos: new Map(), programacao: new Map(), inequacoes: new Map(), pdovalDebug: new Map() };
 
 // junta duas listas [[epoch ms, MW], ...] por minuto (a nova vence) e ordena
 const juntarMinutos = (a, b) => [...new Map([...(a || []), ...(b || [])].map(([t, v]) => [t, [t, v]])).values()].sort((x, y) => x[0] - y[0]);
@@ -70,6 +70,24 @@ const supabase = {
     const l = await rest('GET', `painel_programacao?select=dia,mmgd:dados->mmgd&dia=gte.${encodeURIComponent(ini)}&dia=lte.${encodeURIComponent(fim)}`);
     return Object.fromEntries((l || []).filter(x => x.mmgd).map(x => [x.dia, x.mmgd]));
   },
+  // Validação Elétrica (inequações): linhas {dia, inequacao, hora, valor, lim_inf, lim_sup, perc}
+  async lerInequacoes(ini, fim) {
+    const out = [];
+    for (let de = 0; ; de += 1000) {   // o PostgREST devolve no máximo 1000 por vez
+      const l = await rest('GET', `painel_inequacoes?select=dia,inequacao,hora,valor,lim_inf,lim_sup,perc&dia=gte.${encodeURIComponent(ini)}&dia=lte.${encodeURIComponent(fim)}&order=dia,inequacao,hora&limit=1000&offset=${de}`);
+      out.push(...(l || [])); if (!l || l.length < 1000) return out;
+    }
+  },
+  async diasComInequacoes(dias) {
+    if (!dias.length) return [];
+    const l = await rest('GET', `painel_inequacoes?select=dia&dia=in.(${dias.map(encodeURIComponent).join(',')})&limit=1000`);
+    return [...new Set(l.map(x => x.dia))];
+  },
+  async salvarPdovalDebug(dia, registro) { await rest('POST', 'painel_pdoval_debug?on_conflict=dia', { dia, ...registro, atualizado: new Date().toISOString() }, { Prefer: 'resolution=merge-duplicates,return=minimal' }); },
+  async salvarInequacoes(linhas) {
+    const agora = new Date().toISOString();
+    for (let i = 0; i < linhas.length; i += 1000) await rest('POST', 'painel_inequacoes?on_conflict=dia,inequacao,hora', linhas.slice(i, i + 1000).map(l => ({ ...l, atualizado: agora })), { Prefer: 'resolution=merge-duplicates,return=minimal' });
+  },
   async salvarProgramacao(dia, d) { return upsert('painel_programacao', { dia, dados: d, atualizado: new Date().toISOString() }, 'dia'); },
   async lerMinutos(area, dia) { return (await rest('GET', `painel_carga_minuto?select=pontos&area=${eq(area)}&dia=${eq(dia)}`))[0]?.pontos || null; },
   async salvarMinutos(area, dia, pontos) {
@@ -97,6 +115,10 @@ const local = {
   async log(n = 200) { return M.log.slice(0, n); },
   async lerProgramacao(dia) { return M.programacao.get(dia) || null; },
   async salvarProgramacao(dia, d) { M.programacao.set(dia, d); },
+  async lerInequacoes(ini, fim) { return [...M.inequacoes.values()].filter(l => l.dia >= ini && l.dia <= fim).sort((a, b) => (a.dia + a.inequacao + a.hora).localeCompare(b.dia + b.inequacao + b.hora)); },
+  async diasComInequacoes(dias) { return [...new Set([...M.inequacoes.values()].map(l => l.dia).filter(d => dias.includes(d)))]; },
+  async salvarPdovalDebug(dia, registro) { M.pdovalDebug.set(dia, registro); },
+  async salvarInequacoes(linhas) { for (const l of linhas) M.inequacoes.set(l.dia + '|' + l.inequacao + '|' + l.hora, { ...l }); },
   async lerMmgdProgramada(ini, fim) { return Object.fromEntries([...M.programacao].filter(([d, x]) => d >= ini && d <= fim && x?.mmgd).map(([d, x]) => [d, x.mmgd])); },
   async lerMinutos(area, dia) { return M.minutos.get(area + dia) || null; },
   async salvarMinutos(area, dia, pontos) { M.minutos.set(area + dia, juntarMinutos(M.minutos.get(area + dia), pontos)); },
