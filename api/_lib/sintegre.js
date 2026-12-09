@@ -58,15 +58,40 @@ function formularios(html, base) {
   const out = [];
   for (const m of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
     const acao = new URL(attr(m[1], 'action') || base, base).href;
-    const campos = [...m[2].matchAll(/<input\b[^>]*>/gi)].map(i => ({ nome: attr(i[0], 'name'), tipo: (attr(i[0], 'type') || 'text').toLowerCase(), valor: attr(i[0], 'value') ?? '' })).filter(c => c.nome);
+    const campos = [...m[2].matchAll(/<input\b[^>]*>/gi)].map(i => ({ nome: attr(i[0], 'name'), tipo: (attr(i[0], 'type') || 'text').toLowerCase(), valor: attr(i[0], 'value') ?? '' }))
+      .concat([...m[2].matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi)].map(t => ({ nome: attr(t[1], 'name'), tipo: 'textarea', valor: ent(t[2]) })))
+      .filter(c => c.nome);
     out.push({ acao, metodo: (attr(m[1], 'method') || 'GET').toUpperCase(), campos });
   }
   return out;
 }
 
+// destino de uma página que redireciona sozinha: <meta http-equiv=refresh>, location = '...' no script ou o link "aqui"
+function redirecionamento(html, base) {
+  const abs = u => { try { const x = new URL(ent(u.replace(/\\\//g, '/')), base); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+  const meta = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*>/i.exec(html);
+  if (meta) { const c = attr(meta[0], 'content') || ''; const m = /url\s*=\s*['"]?([^'";]+)/i.exec(c); if (m && abs(m[1])) return abs(m[1]); }
+  for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const j = /(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']/.exec(m[1]);
+    if (j && abs(j[1] || j[2])) return abs(j[1] || j[2]);
+  }
+  const a = /<a\b[^>]*href\s*=\s*["']([^"'#][^"']*)["'][^>]*>\s*(?:<[^>]+>\s*)*(?:aqui|clique|here)/i.exec(html);
+  if (a && abs(a[1])) return abs(a[1]);
+  return null;
+}
+
+// esqueleto da página para diagnóstico: sem valores de campos, textos de script curtos e sem tokens longos
+function esqueleto(html) {
+  return html.replace(/(\bvalue\s*=\s*)("[^"]*"|'[^']*')/gi, (_, a, v) => `${a}"[${v.length - 2}]"`)
+    .replace(/(<textarea\b[^>]*>)([\s\S]*?)(<\/textarea>)/gi, (_, a, v, b) => `${a}[${v.length}]${b}`)
+    .replace(/[A-Za-z0-9+\/=_\-.%]{60,}/g, m => `[${m.length}]`)
+    .replace(/<style[\s\S]*?<\/style>/gi, '<style/>').replace(/\s+/g, ' ').slice(0, 3000);
+}
+
 // segue o fluxo a partir de url até chegar a uma resposta final (PDF ou página do portal)
 async function navegar(url, passos, { podeLogar = true } = {}) {
   let atual = url, metodo = 'GET', corpo, logou = false;
+  const vistos = new Map();
   for (let salto = 0; salto < 25; salto++) {
     const r = await pedido(atual, { metodo, corpo, passos, rotulo: `salto ${salto + 1}` });
     if (r.status >= 300 && r.status < 400 && r.headers.get('location')) {
@@ -98,6 +123,23 @@ async function navegar(url, passos, { podeLogar = true } = {}) {
       const p = new URLSearchParams(); for (const c of auto.campos) if (c.tipo !== 'submit') p.append(c.nome, c.valor);
       atual = auto.acao; metodo = 'POST'; corpo = p.toString(); continue;
     }
+    // página "Aguarde... redirecionando" que o navegador seguiria por meta refresh ou JavaScript
+    const destino = redirecionamento(html, atual);
+    if (destino && vistos.get(destino) !== true) {
+      vistos.set(destino, true);
+      passos.push({ passo: 'redirecionamento da página', host: new URL(destino).hostname, caminho: new URL(destino).pathname.slice(0, 80) });
+      atual = destino; metodo = 'GET'; corpo = undefined; continue;
+    }
+    // um formulário sem campos de usuário (o navegador o envia sozinho) numa página de redirecionamento
+    const so = forms.length === 1 && !forms[0].campos.some(c => ['text', 'email', 'password'].includes(c.tipo)) && /redirecion|redirect|aguarde/i.test(html) ? forms[0] : null;
+    if (so && !vistos.has('form:' + so.acao)) {
+      vistos.set('form:' + so.acao, true);
+      const p = new URLSearchParams(); for (const c of so.campos) if (c.tipo !== 'submit') p.append(c.nome, c.valor);
+      passos.push({ passo: 'formulário da página de redirecionamento', metodo: so.metodo, host: new URL(so.acao).hostname, caminho: new URL(so.acao).pathname.slice(0, 80), campos: so.campos.map(c => c.nome).join(',') });
+      if (so.metodo === 'POST') { atual = so.acao; metodo = 'POST'; corpo = p.toString(); }
+      else { const u = new URL(so.acao); for (const [k, v] of p) u.searchParams.set(k, v); atual = u.href; metodo = 'GET'; corpo = undefined; }
+      continue;
+    }
     return { r, url: atual, html, logou };
   }
   throw erro('Redirecionamentos demais no SINtegre.');
@@ -119,6 +161,7 @@ async function baixarProduto(caminho, passos = []) {
     const visivel = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     passos.push({ passo: 'html no lugar do PDF', status: r.status, url: new URL(atual).hostname + new URL(atual).pathname.slice(0, 80), logou,
       titulo: (/<title>([^<]*)/i.exec(html)?.[1] || '').trim().slice(0, 80), texto: ocultarConta(visivel.slice(0, 300)),
+      esqueleto: ocultarConta(esqueleto(html)),
       formularios: formularios(html, atual).map(f => `${f.metodo} ${new URL(f.acao).pathname.slice(0, 60)} [${f.campos.map(c => c.nome + ':' + c.tipo).join(',').slice(0, 200)}]`).slice(0, 4) });
     if (r.status === 404 || /não foi encontrad|does not exist|não existe|cannot be found|não pode ser encontrad/i.test(visivel)) { passos.push({ passo: 'sem arquivo', status: r.status }); return null; }
     if (!logou && tentativa === 0) { jar = []; continue; }   // pode ser sessão velha: limpa e entra de novo
