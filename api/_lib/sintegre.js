@@ -15,6 +15,12 @@ let jar = [];              // [{nome, valor, dominio}] (sessão desta instância
 let pausaAte = 0;
 const UA = 'Mozilla/5.0 (painel-carga; leitura de produtos do SINtegre)';
 
+// tira do texto de diagnóstico o usuário da conta (e a parte antes do @), se a página mostrar
+function ocultarConta(t) {
+  const u = conta().usuario; if (!u) return t;
+  for (const x of [u, u.split('@')[0]].filter(v => v.length >= 3)) t = t.split(x).join('[conta]');
+  return t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[e-mail]');
+}
 const erro = (m, status = 502) => Object.assign(new Error(m), { status });
 function guardarCookies(url, r) {
   const host = new URL(url).hostname;
@@ -101,7 +107,7 @@ async function navegar(url, passos, { podeLogar = true } = {}) {
 async function baixarProduto(caminho, passos = []) {
   const url = `${PORTAL}/sites/9/51/_layouts/download.aspx?SourceUrl=${encodeURIComponent(caminho)}`;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
-    const { r, html, logou } = await navegar(url, passos);
+    const { r, html, logou, url: atual } = await navegar(url, passos);
     const tipo = r.headers.get('content-type') || '';
     if (!html) {
       const buf = Buffer.from(await r.arrayBuffer());
@@ -109,8 +115,12 @@ async function baixarProduto(caminho, passos = []) {
       if (r.status === 404) return null;
       throw erro(`Resposta inesperada do SINtegre (${r.status}, ${tipo}).`);
     }
-    if (r.status === 404 || /não foi encontrad|not found|does not exist|não existe/i.test(html)) { passos.push({ passo: 'sem arquivo', status: r.status }); return null; }
-    passos.push({ passo: 'html no lugar do PDF', status: r.status, titulo: (/<title>([^<]*)/i.exec(html)?.[1] || '').trim().slice(0, 80) });
+    // o que veio no lugar do PDF (sem valores de campos: só título, texto visível e nomes dos campos)
+    const visivel = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    passos.push({ passo: 'html no lugar do PDF', status: r.status, url: new URL(atual).hostname + new URL(atual).pathname.slice(0, 80), logou,
+      titulo: (/<title>([^<]*)/i.exec(html)?.[1] || '').trim().slice(0, 80), texto: ocultarConta(visivel.slice(0, 300)),
+      formularios: formularios(html, atual).map(f => `${f.metodo} ${new URL(f.acao).pathname.slice(0, 60)} [${f.campos.map(c => c.nome + ':' + c.tipo).join(',').slice(0, 200)}]`).slice(0, 4) });
+    if (r.status === 404 || /não foi encontrad|does not exist|não existe|cannot be found|não pode ser encontrad/i.test(visivel)) { passos.push({ passo: 'sem arquivo', status: r.status }); return null; }
     if (!logou && tentativa === 0) { jar = []; continue; }   // pode ser sessão velha: limpa e entra de novo
     return null;   // com login novo e ainda sem PDF: o portal não tem o arquivo desse dia (como no script do PC)
   }

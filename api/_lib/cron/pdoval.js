@@ -40,10 +40,15 @@ async function buscarSeFaltar(dia) {
     if (ult.status === 'buscando' ? idade < 2 * 60e3 : idade < 20 * 60e3) return { status: ult.status, em: ult.atualizado };
   }
   await dados.salvarPdovalDebug(dia, { status: 'buscando', linhas: 0, paginas: null }).catch(() => {});
-  try { const r = await processar(dia, []); console.log('pdoval sob demanda', JSON.stringify(r)); return { status: r.status }; }
-  catch (e) {
-    console.error('pdoval sob demanda', dia, e.message);
-    await dados.salvarPdovalDebug(dia, { status: 'erro: ' + e.message.slice(0, 200), linhas: 0, paginas: null }).catch(() => {});
+  const passos = [];
+  try {
+    const r = await processar(dia, passos);
+    console.log('pdoval sob demanda', JSON.stringify(r), JSON.stringify(passos).slice(0, 3000));
+    if (r.status === 'não publicado') await dados.salvarPdovalDebug(dia, { status: r.status, linhas: 0, paginas: { passos } }).catch(() => {});
+    return { status: r.status };
+  } catch (e) {
+    console.error('pdoval sob demanda', dia, e.message, JSON.stringify(passos).slice(0, 3000));
+    await dados.salvarPdovalDebug(dia, { status: 'erro: ' + e.message.slice(0, 200), linhas: 0, paginas: { passos } }).catch(() => {});
     return { status: 'erro', erro: e.message };
   }
 }
