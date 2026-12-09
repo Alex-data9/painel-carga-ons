@@ -2,8 +2,8 @@
 // porque o ONS só publica o minuto a minuto do dia de hoje. Só lê dados públicos do ONS e grava no
 // histórico; se CRON_SECRET estiver definido, exige o cabeçalho que a Vercel envia no cron. Sem ele,
 // chamadas repetidas não forçam gravação (no máximo uma a cada 5 min por área e instância).
-const { json } = require('../_lib/http');
-const carga = require('../carga');
+const { json } = require('../http');
+const carga = require('../../carga');
 
 module.exports = async (req, res) => {
   const segredo = process.env.CRON_SECRET;

@@ -63,7 +63,7 @@ A opção "soma" junta as três por horário, só quando as três têm o dado.
 - `api/admin.js`: aba Acessos (só administrador)
 - `api/login.js` (só demonstração), `api/logout.js`, `api/sessao.js`, `api/carga.js`, `api/geracao.js`, `api/programacao.js`
 - `api/inequacoes.js`: aba Inequações (leitura e carga de CSV)
-- `api/cron/carga.js`, `api/cron/programacao.js`, `api/cron/pdoval.js`: rotinas diárias (histórico minuto a minuto, Programação Diária e PDO-VAL do SINtegre)
+- `api/cron/[tarefa].js`: uma função só para as rotinas diárias (`/api/cron/carga`, `/api/cron/programacao`, `/api/cron/pdoval`), que ficam em `api/_lib/cron/`. O plano Hobby aceita no máximo 12 funções por deploy (hoje são 11): para um endpoint novo, prefira juntar a um existente.
 - `api/_lib/sintegre.js` (acesso ao SINtegre sem navegador) e `api/_lib/pdoval.js` (leitura do PDF)
 - `api/_lib/`: sessão em cookie, regras de acesso, banco (Supabase), envio de e-mail, cliente da API do ONS, lista de regiões
 - `supabase/esquema.sql`: tabelas do controle de acesso, do histórico minuto a minuto e da programação

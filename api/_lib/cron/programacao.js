@@ -1,7 +1,7 @@
 // Cron diário (vercel.json, ~20 h de Brasília): baixa a Programação Diária do ONS de amanhã (e a de hoje,
 // que pode ter sido revisada) e guarda o resumo de AM, AP e RR no Supabase.
-const { json } = require('../_lib/http');
-const { programacao } = require('../_lib/programacao');
+const { json } = require('../http');
+const { programacao } = require('../programacao');
 
 module.exports = async (req, res) => {
   const segredo = process.env.CRON_SECRET;

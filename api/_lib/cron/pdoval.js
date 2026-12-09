@@ -5,12 +5,12 @@
 //     diag=1 mostra os passos do acesso (só host, caminho e status; nunca cookie, usuário ou senha).
 // Cada leitura também guarda em painel_pdoval_debug o texto das páginas que citam as inequações, para
 // conferir o formato do PDF quando a leitura não achar a tabela.
-const { json } = require('../_lib/http');
-const { exigir } = require('../_lib/guarda');
-const dados = require('../_lib/dados');
-const sintegre = require('../_lib/sintegre');
-const { lerPdf } = require('../_lib/pdoval');
-const { somaDias } = require('../_lib/cargaaberta');
+const { json } = require('../http');
+const { exigir } = require('../guarda');
+const dados = require('../dados');
+const sintegre = require('../sintegre');
+const { lerPdf } = require('../pdoval');
+const { somaDias } = require('../cargaaberta');
 
 const PASTA = process.env.PDOVAL_PASTA || '/sites/9/51/Produtos/801';
 const LIMITE_MS = 22000;   // a função tem 30 s
