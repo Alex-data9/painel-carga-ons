@@ -13,7 +13,7 @@ const conta = () => ({
 });
 let jar = [];              // [{nome, valor, dominio}] (sessão desta instância)
 let pausaAte = 0;
-const UA = 'Mozilla/5.0 (painel-carga; leitura de produtos do SINtegre)';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 // tira do texto de diagnóstico o usuário da conta (e a parte antes do @), se a página mostrar
 function ocultarConta(t) {
@@ -58,9 +58,9 @@ const attr = (tag, n) => { const m = new RegExp(`\\b${n}\\s*=\\s*("([^"]*)"|'([^
 // formulários da página: [{acao, metodo, campos: [{nome, tipo, valor}]}]
 function formularios(html, base) {
   const out = [];
-  for (const m of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)) {
+  for (const m of html.matchAll(/<form\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/form>/gi)) {
     const acao = new URL(attr(m[1], 'action') || base, base).href;
-    const campos = [...m[2].matchAll(/<input\b[^>]*>/gi)].map(i => ({ nome: attr(i[0], 'name'), tipo: (attr(i[0], 'type') || 'text').toLowerCase(), valor: attr(i[0], 'value') ?? '' }))
+    const campos = [...m[2].matchAll(/<input\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)].map(i => ({ nome: attr(i[0], 'name'), tipo: (attr(i[0], 'type') || 'text').toLowerCase(), valor: attr(i[0], 'value') ?? '' }))
       .concat([...m[2].matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi)].map(t => ({ nome: attr(t[1], 'name'), tipo: 'textarea', valor: ent(t[2]) })))
       .filter(c => c.nome);
     out.push({ acao, metodo: (attr(m[1], 'method') || 'GET').toUpperCase(), campos });
