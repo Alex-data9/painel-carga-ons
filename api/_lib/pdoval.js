@@ -131,6 +131,45 @@ function extrair(paginas, dia) {
   return { linhas, paginas: paginasAchadas };
 }
 
+// Formato do ONS (conferido no VAL_PDES_20261209.pdf, 205 páginas): uma inequação por página, com o título
+// na 3ª linha ("MM FJPOR-IO-ON.N.5MM rev.67", "MM FXGJP < 0,45*[...]-IO-" + "ON.N.5MM rev.67") e 48 linhas
+//   Patamar | Valor limite inferior (MW) | Percentual limite inferior (%) | Diferença limite inferior (MW) |
+//   Resultado (MW) | Valor limite superior (MW) | Percentual limite superior (%) | Diferença limite superior (MW)
+//   00:00-00:30 | - | 0,00 | 0,00 | 898,60 | 949,45 | 94,64 | 50,85
+// "-" = sem limite. O % de uso é o percentual do limite superior.
+const FAIXA = /^(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})$/;
+function extrairOns(paginas, dia) {
+  const linhas = [], achadas = [];
+  for (let p = 0; p < paginas.length; p++) {
+    const pg = paginas[p];
+    const ti = pg.findIndex(l => /-IO-|\brev\.\s*\d/i.test(l.texto) && !/\.{5,}/.test(l.texto));   // título (o sumário tem pontilhado)
+    if (ti < 0) continue;
+    const titulo = pg[ti].texto + (pg[ti + 1] && /\brev\.\s*\d/i.test(pg[ti + 1].texto) && !/\brev\./i.test(pg[ti].texto) ? ' ' + pg[ti + 1].texto : '');
+    const nome = achaInequacao(titulo.split('<')[0]);   // só o nome antes da fórmula
+    if (!nome) continue;
+    const vistas = new Set();
+    for (const ln of pg) {
+      const f = FAIXA.exec(ln.itens[0]?.s || '');
+      if (!f) continue;
+      const v = ln.itens.slice(1).map(i => i.s === '-' ? null : numero(i.s));
+      if (v.length !== 7 || v.some((x, i) => x === undefined || (x === null && ln.itens[i + 1].s !== '-'))) continue;
+      const [limInf, , , valor, limSup, percSup] = v;
+      let perc = percSup;
+      if (perc == null && valor != null && limSup) perc = Math.round(valor / limSup * 1e4) / 100;
+      if (perc == null || perc < 0 || perc > 1000) continue;
+      const hora = `${f[1]}:${f[2]}`;
+      if (!/^([01]\d|2[0-3]):(00|30)$/.test(hora) || vistas.has(hora)) continue;
+      vistas.add(hora);
+      linhas.push({ dia, inequacao: nome, hora, valor, lim_inf: limInf, lim_sup: limSup, perc, titulo: titulo.replace(/\s+/g, ' ').slice(0, 120) });
+    }
+    if (vistas.size) achadas.push(p + 1);
+  }
+  // a mesma inequação pode aparecer em mais de uma página (outra revisão): fica a primeira de cada hora
+  const unicas = new Map();
+  for (const l of linhas) { const k = l.inequacao + l.hora; if (!unicas.has(k)) unicas.set(k, l); }
+  return { linhas: [...unicas.values()].map(({ titulo, ...l }) => l).sort((a, b) => a.inequacao.localeCompare(b.inequacao) || a.hora.localeCompare(b.hora)), paginas: achadas };
+}
+
 // páginas que citam as inequações (texto cru, para conferir o formato quando a leitura falhar)
 function amostra(paginas, max = 4) {
   const out = [];
@@ -143,7 +182,9 @@ function amostra(paginas, max = 4) {
 
 async function lerPdf(buf, dia) {
   const paginas = await linhasDoPdf(buf);
-  return { ...extrair(paginas, dia), total_paginas: paginas.length, amostra: amostra(paginas) };
+  const ons = extrairOns(paginas, dia);
+  const r = ons.linhas.length ? ons : extrair(paginas, dia);
+  return { ...r, total_paginas: paginas.length, amostra: r.linhas.length ? [] : amostra(paginas) };
 }
 
-module.exports = { lerPdf, extrair, INEQUACOES };
+module.exports = { lerPdf, extrair, extrairOns, INEQUACOES };

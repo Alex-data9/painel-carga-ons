@@ -51,7 +51,9 @@ async function pedido(url, { metodo = 'GET', corpo, passos, rotulo, ms = 12000 }
   return r;
 }
 
-const ent = s => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x2F;/gi, '/').replace(/&#39;|&#x27;/gi, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+// entidades HTML (inclui as numéricas &#13; &#x2F;, comuns no token WS-Fed/SAML); &amp; por último
+const ent = s => s.replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, '\u00a0').replace(/&amp;/g, '&');
 const attr = (tag, n) => { const m = new RegExp(`\\b${n}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag); return m ? ent(m[2] ?? m[3] ?? m[4] ?? '') : null; };
 // formulários da página: [{acao, metodo, campos: [{nome, tipo, valor}]}]
 function formularios(html, base) {
@@ -119,6 +121,7 @@ async function navegar(url, passos, { podeLogar = true } = {}) {
     // formulário que o navegador enviaria sozinho (volta do login: SAMLResponse, wresult, code, id_token...)
     const auto = forms.find(f => f.metodo === 'POST' && f.campos.some(c => /^(SAMLResponse|wresult|wa|code|id_token|state|RelayState)$/i.test(c.nome)));
     if (auto) {
+      passos.push({ passo: 'formulário de retorno do login', host: new URL(auto.acao).hostname, caminho: new URL(auto.acao).pathname.slice(0, 80), campos: auto.campos.map(c => `${c.nome}:${c.tipo}:${c.valor.length}`).join(',') });
       const p = new URLSearchParams(); for (const c of auto.campos) if (c.tipo !== 'submit') p.append(c.nome, c.valor);
       atual = auto.acao; metodo = 'POST'; corpo = p.toString(); continue;
     }
