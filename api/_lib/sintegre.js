@@ -67,17 +67,18 @@ function formularios(html, base) {
 }
 
 // destino de uma página que redireciona sozinha: <meta http-equiv=refresh>, location = '...' no script ou o link "aqui"
-function redirecionamento(html, base) {
+function redirecionamento(html, base, origem) {
   const abs = u => { try { const x = new URL(ent(u.replace(/\\\//g, '/')), base); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+  const cands = [];
   const meta = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*>/i.exec(html);
-  if (meta) { const c = attr(meta[0], 'content') || ''; const m = /url\s*=\s*['"]?([^'";]+)/i.exec(c); if (m && abs(m[1])) return abs(m[1]); }
-  for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
-    const j = /(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']/.exec(m[1]);
-    if (j && abs(j[1] || j[2])) return abs(j[1] || j[2]);
-  }
-  const a = /<a\b[^>]*href\s*=\s*["']([^"'#][^"']*)["'][^>]*>\s*(?:<[^>]+>\s*)*(?:aqui|clique|here)/i.exec(html);
-  if (a && abs(a[1])) return abs(a[1]);
-  return null;
+  if (meta) { const c = attr(meta[0], 'content') || ''; const m = /url\s*=\s*['"]?([^'";]+)/i.exec(c); if (m) cands.push(abs(m[1])); }
+  for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))
+    for (const j of m[1].matchAll(/(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']|["'](https?:\/\/[^"'\s]+)["']/g)) cands.push(abs(j[1] || j[2] || j[3]));
+  for (const a of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#][^"']*)["']/gi)) cands.push(abs(a[1]));
+  const ok = [...new Set(cands.filter(Boolean))].filter(u => !/\.(css|js|png|jpe?g|gif|svg|ico|woff2?)(\?|$)/i.test(u));
+  // prefere voltar ao portal de origem (SINtegre) ou a um endereço de retorno do login
+  const host = origem ? new URL(origem).hostname : '';
+  return ok.find(u => new URL(u).hostname === host) || ok.find(u => /_trust|wresult|returnurl|wreply|SAML/i.test(u)) || ok[0] || null;
 }
 
 // esqueleto da página para diagnóstico: sem valores de campos, textos de script curtos e sem tokens longos
@@ -124,10 +125,10 @@ async function navegar(url, passos, { podeLogar = true } = {}) {
       atual = auto.acao; metodo = 'POST'; corpo = p.toString(); continue;
     }
     // página "Aguarde... redirecionando" que o navegador seguiria por meta refresh ou JavaScript
-    const destino = redirecionamento(html, atual);
+    const destino = redirecionamento(html, atual, url);
     if (destino && vistos.get(destino) !== true) {
       vistos.set(destino, true);
-      passos.push({ passo: 'redirecionamento da página', host: new URL(destino).hostname, caminho: new URL(destino).pathname.slice(0, 80) });
+      passos.push({ passo: 'redirecionamento da página', de: new URL(atual).pathname.slice(0, 60), host: new URL(destino).hostname, caminho: new URL(destino).pathname.slice(0, 80), esqueleto: ocultarConta(esqueleto(html)) });
       atual = destino; metodo = 'GET'; corpo = undefined; continue;
     }
     // um formulário sem campos de usuário (o navegador o envia sozinho) numa página de redirecionamento

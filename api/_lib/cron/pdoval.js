@@ -37,7 +37,7 @@ async function buscarSeFaltar(dia) {
   const ult = await dados.lerPdovalDebug(dia).catch(() => null);
   if (ult) {
     const idade = Date.now() - Date.parse(ult.atualizado);
-    if (ult.status === 'buscando' ? idade < 2 * 60e3 : idade < 20 * 60e3) return { status: ult.status, em: ult.atualizado };
+    if (ult.status === 'buscando' ? idade < 2 * 60e3 : idade < (ult.status === 'ok' ? 20 : 5) * 60e3) return { status: ult.status, em: ult.atualizado };
   }
   await dados.salvarPdovalDebug(dia, { status: 'buscando', linhas: 0, paginas: null }).catch(() => {});
   const passos = [];

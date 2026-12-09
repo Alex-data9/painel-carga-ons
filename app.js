@@ -452,7 +452,7 @@ function chipsInq(lista) {
 
 function textoBusca(b) {
   const st = b?.status || '';
-  if (st === 'não publicado') return 'O ONS ainda não publicou o PDF da Validação Elétrica deste dia no SINtegre. O painel tenta de novo a cada 20 min enquanto a aba estiver aberta.';
+  if (st === 'não publicado') return 'O ONS ainda não publicou o PDF da Validação Elétrica deste dia no SINtegre. O painel tenta de novo a cada 5 min enquanto a aba estiver aberta.';
   if (st === 'buscando') return 'Buscando o PDF no SINtegre agora; atualize em instantes.';
   if (st === 'tabela não encontrada') return 'O PDF foi baixado, mas a leitura não achou as tabelas de XGJP/JPOR. O texto das páginas ficou guardado para ajustar a leitura.';
   if (st.startsWith('erro')) return 'A busca no SINtegre falhou: ' + (b.erro || st.replace(/^erro: /, ''));
