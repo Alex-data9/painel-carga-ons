@@ -70,6 +70,7 @@ function simulado(ini, fim) {
 module.exports = async (req, res) => {
   if (req.method === 'POST') {
     const rotina = chaveRotina(req);
+    if (!rotina && /^Bearer\s/i.test(req.headers.authorization || '')) return json(res, 401, { erro: 'Chave inválida (INEQ_CHAVE).' });
     if (!rotina) {
       const s = await exigir(req, res, { admin: true }); if (!s) return;
       if (!mesmaOrigem(req) || !(req.headers['content-type'] || '').includes('application/json')) return json(res, 403, { erro: 'origem não permitida' });

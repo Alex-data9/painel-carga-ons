@@ -73,10 +73,8 @@ function redirecionamento(html, base, origem) {
   const meta = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*>/i.exec(html);
   if (meta) { const c = attr(meta[0], 'content') || ''; const m = /url\s*=\s*['"]?([^'";]+)/i.exec(c); if (m) cands.push(abs(m[1])); }
   for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))
-    for (const j of m[1].matchAll(/(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']|["'](https?:\/\/[^"'\s]+)["']/g)) cands.push(abs(j[1] || j[2] || j[3]));
-  for (const a of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#][^"']*)["']/gi)) cands.push(abs(a[1]));
-  const ok = [...new Set(cands.filter(Boolean))].filter(u => !/\.(css|js|png|jpe?g|gif|svg|ico|woff2?)(\?|$)/i.test(u));
-  // prefere voltar ao portal de origem (SINtegre) ou a um endereço de retorno do login
+    for (const j of m[1].matchAll(/(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']/g)) cands.push(abs(j[1] || j[2]));
+  const ok = [...new Set(cands.filter(Boolean))];
   const host = origem ? new URL(origem).hostname : '';
   return ok.find(u => new URL(u).hostname === host) || ok.find(u => /_trust|wresult|returnurl|wreply|SAML/i.test(u)) || ok[0] || null;
 }
@@ -123,6 +121,16 @@ async function navegar(url, passos, { podeLogar = true } = {}) {
     if (auto) {
       const p = new URLSearchParams(); for (const c of auto.campos) if (c.tipo !== 'submit') p.append(c.nome, c.valor);
       atual = auto.acao; metodo = 'POST'; corpo = p.toString(); continue;
+    }
+    // formulário que o script da página envia sozinho (ex.: FormRedirect do ONS: POST vazio para a mesma página)
+    const porScript = /\.submit\s*\(\s*\)/.test(html) && forms.find(f => !f.campos.some(c => ['text', 'email', 'password'].includes(c.tipo)));
+    if (porScript && (vistos.get('script:' + porScript.acao) || 0) < 2) {
+      vistos.set('script:' + porScript.acao, (vistos.get('script:' + porScript.acao) || 0) + 1);
+      const p = new URLSearchParams(); for (const c of porScript.campos) if (c.tipo !== 'submit') p.append(c.nome, c.valor);
+      passos.push({ passo: 'formulário enviado pelo script da página', metodo: porScript.metodo, host: new URL(porScript.acao).hostname, caminho: new URL(porScript.acao).pathname.slice(0, 80), campos: porScript.campos.map(c => c.nome).join(',') });
+      if (porScript.metodo === 'POST') { atual = porScript.acao; metodo = 'POST'; corpo = p.toString(); }
+      else { const u = new URL(porScript.acao); for (const [k, v] of p) u.searchParams.set(k, v); atual = u.href; metodo = 'GET'; corpo = undefined; }
+      continue;
     }
     // página "Aguarde... redirecionando" que o navegador seguiria por meta refresh ou JavaScript
     const destino = redirecionamento(html, atual, url);
