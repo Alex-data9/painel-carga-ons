@@ -450,6 +450,15 @@ function chipsInq(lista) {
   });
 }
 
+function textoBusca(b) {
+  const st = b?.status || '';
+  if (st === 'não publicado') return 'O ONS ainda não publicou o PDF da Validação Elétrica deste dia no SINtegre. O painel tenta de novo a cada 20 min enquanto a aba estiver aberta.';
+  if (st === 'buscando') return 'Buscando o PDF no SINtegre agora; atualize em instantes.';
+  if (st === 'tabela não encontrada') return 'O PDF foi baixado, mas a leitura não achou as tabelas de XGJP/JPOR. O texto das páginas ficou guardado para ajustar a leitura.';
+  if (st.startsWith('erro')) return 'A busca no SINtegre falhou: ' + (b.erro || st.replace(/^erro: /, ''));
+  return 'O painel busca o PDF da Validação Elétrica no SINtegre (ontem, hoje e amanhã) ao abrir a aba e todo dia por volta das 20h30.';
+}
+
 function desenharInq(d) {
   if (!d) return;
   const g = graficoInq();
@@ -489,7 +498,7 @@ function desenharInq(d) {
   }
   const semDados = !(d.linhas || []).length;
   $('inqRef').textContent = semDados
-    ? `Ainda não há inequações ${d.dias > 1 ? 'neste período' : 'para ' + dm(d.dia)}. O painel busca o PDF da Validação Elétrica no SINtegre todo dia por volta das 20h30; o dia seguinte aparece quando o ONS publica.` + (d.ultimo_dia ? '' : '')
+    ? `Ainda não há inequações ${d.dias > 1 ? 'neste período' : 'para ' + dm(d.dia)}. ` + textoBusca(d.busca)
     : `${d.modo !== 'real' ? 'Dados simulados. ' : ''}Horário no início da meia hora. % de uso = valor ÷ limite.` + (d.ultimo_dia ? ` Último dia com dados: ${dm(d.ultimo_dia)}.` : '');
 
   // tabela: um dia = cada meia hora; vários dias = pico de cada dia

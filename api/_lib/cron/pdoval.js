@@ -29,6 +29,25 @@ async function processar(dia, passos) {
   return { dia, status, bytes: pdf.length, paginas_pdf: r.total_paginas, paginas_com_dados: r.paginas, meias_horas: porIneq };
 }
 
+// chamada pela aba Inequações quando o dia (ontem, hoje ou amanhã) ainda não tem dados: busca na hora,
+// no máximo uma vez a cada 20 min por dia (ou 2 min enquanto outra busca está em andamento)
+async function buscarSeFaltar(dia) {
+  const h = hoje();
+  if (![somaDias(h, -1), h, somaDias(h, 1)].includes(dia)) return null;
+  const ult = await dados.lerPdovalDebug(dia).catch(() => null);
+  if (ult) {
+    const idade = Date.now() - Date.parse(ult.atualizado);
+    if (ult.status === 'buscando' ? idade < 2 * 60e3 : idade < 20 * 60e3) return { status: ult.status, em: ult.atualizado };
+  }
+  await dados.salvarPdovalDebug(dia, { status: 'buscando', linhas: 0, paginas: null }).catch(() => {});
+  try { const r = await processar(dia, []); console.log('pdoval sob demanda', JSON.stringify(r)); return { status: r.status }; }
+  catch (e) {
+    console.error('pdoval sob demanda', dia, e.message);
+    await dados.salvarPdovalDebug(dia, { status: 'erro: ' + e.message.slice(0, 200), linhas: 0, paginas: null }).catch(() => {});
+    return { status: 'erro', erro: e.message };
+  }
+}
+
 module.exports = async (req, res) => {
   const segredo = process.env.CRON_SECRET;
   const viaCron = Boolean(segredo) && req.headers.authorization === `Bearer ${segredo}`;
@@ -61,3 +80,5 @@ module.exports = async (req, res) => {
   console.log('cron pdoval', JSON.stringify(out));
   json(res, 200, diag ? { resultado: out, passos, ms: Date.now() - t0 } : { resultado: out });
 };
+
+module.exports.buscarSeFaltar = buscarSeFaltar;

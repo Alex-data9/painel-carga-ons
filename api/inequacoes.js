@@ -95,11 +95,16 @@ module.exports = async (req, res) => {
   const dias = Math.min(30, Math.max(1, parseInt(url.searchParams.get('dias'), 10) || 1));
   const ini = somaDias(dia, 1 - dias), t0 = Date.now();
   try {
-    const linhas = s.modo === 'real' ? await dados.lerInequacoes(ini, dia) : simulado(ini, dia);
+    let linhas = s.modo === 'real' ? await dados.lerInequacoes(ini, dia) : simulado(ini, dia), busca = null;
+    // dia recente ainda sem dados: tenta buscar o PDF no SINtegre agora (com intervalo mínimo entre tentativas)
+    if (s.modo === 'real' && !linhas.some(l => l.dia === dia)) {
+      busca = await require('./_lib/cron/pdoval').buscarSeFaltar(dia).catch(e => ({ status: 'erro', erro: e.message }));
+      if (busca?.status === 'ok') linhas = await dados.lerInequacoes(ini, dia);
+    }
     const ORDEM = ['XGJP', 'JPOR'], pos = q => { const i = ORDEM.indexOf(q); return i < 0 ? 99 : i; };
     const inequacoes = [...new Set(linhas.map(l => l.inequacao))].sort((a, b) => pos(a) - pos(b) || a.localeCompare(b));
     const ultimoDia = linhas.length ? linhas.reduce((a, l) => l.dia > a ? l.dia : a, '') : null;
-    json(res, 200, { dia, inicio: ini, dias, modo: s.modo, inequacoes, linhas, ultimo_dia: ultimoDia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 });
+    json(res, 200, { dia, inicio: ini, dias, modo: s.modo, inequacoes, linhas, busca, ultimo_dia: ultimoDia, consultado_em: new Date().toISOString(), latencia_ms: Date.now() - t0 });
   } catch (e) {
     console.error('inequações não lidas:', e.message);
     json(res, e.status || 503, { erro: e.message });

@@ -83,6 +83,7 @@ const supabase = {
     const l = await rest('GET', `painel_inequacoes?select=dia&dia=in.(${dias.map(encodeURIComponent).join(',')})&limit=1000`);
     return [...new Set(l.map(x => x.dia))];
   },
+  async lerPdovalDebug(dia) { const l = await rest('GET', `painel_pdoval_debug?select=status,atualizado&dia=eq.${encodeURIComponent(dia)}`); return l[0] || null; },
   async salvarPdovalDebug(dia, registro) { await rest('POST', 'painel_pdoval_debug?on_conflict=dia', { dia, ...registro, atualizado: new Date().toISOString() }, { Prefer: 'resolution=merge-duplicates,return=minimal' }); },
   async salvarInequacoes(linhas) {
     const agora = new Date().toISOString();
@@ -117,7 +118,8 @@ const local = {
   async salvarProgramacao(dia, d) { M.programacao.set(dia, d); },
   async lerInequacoes(ini, fim) { return [...M.inequacoes.values()].filter(l => l.dia >= ini && l.dia <= fim).sort((a, b) => (a.dia + a.inequacao + a.hora).localeCompare(b.dia + b.inequacao + b.hora)); },
   async diasComInequacoes(dias) { return [...new Set([...M.inequacoes.values()].map(l => l.dia).filter(d => dias.includes(d)))]; },
-  async salvarPdovalDebug(dia, registro) { M.pdovalDebug.set(dia, registro); },
+  async lerPdovalDebug(dia) { return M.pdovalDebug.get(dia) || null; },
+  async salvarPdovalDebug(dia, registro) { M.pdovalDebug.set(dia, { ...registro, atualizado: new Date().toISOString() }); },
   async salvarInequacoes(linhas) { for (const l of linhas) M.inequacoes.set(l.dia + '|' + l.inequacao + '|' + l.hora, { ...l }); },
   async lerMmgdProgramada(ini, fim) { return Object.fromEntries([...M.programacao].filter(([d, x]) => d >= ini && d <= fim && x?.mmgd).map(([d, x]) => [d, x.mmgd])); },
   async lerMinutos(area, dia) { return M.minutos.get(area + dia) || null; },
