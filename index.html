@@ -100,13 +100,14 @@
         <button id="aba-cruz" class="aba" role="tab" type="button" aria-selected="false" data-aba="cruz">Cruzamento</button>
         <button id="aba-prog" class="aba" role="tab" type="button" aria-selected="false" data-aba="prog">Programação</button>
         <button id="aba-inq" class="aba" role="tab" type="button" aria-selected="false" data-aba="inq">Inequações</button>
+        <button id="aba-leg" class="aba" role="tab" type="button" aria-selected="false" data-aba="leg">Legendas</button>
         <button id="aba-adm" class="aba" role="tab" type="button" aria-selected="false" data-aba="adm" hidden>Acessos</button>
     </div>
 
     <section class="barra" aria-label="Filtros">
       <div class="barra-tit" data-so="carga">
         <h1 class="titulo">Carga do Amazonas, Amapá e Roraima</h1>
-        <p class="nota-reg">Hoje: carga medida em tempo real, minuto a minuto, e programada por meia hora. Dias anteriores: carga verificada. Com o Período acima de 1 dia, os dias antes do escolhido aparecem por meia hora (até 30 dias). Dados do ONS.</p>
+        <p class="nota-reg">Hoje: carga global em tempo real, minuto a minuto, e carga global programada por meia hora. Dias anteriores: carga verificada. Os nomes de cada valor estão explicados na aba Legendas. Com o Período acima de 1 dia, os dias antes do escolhido aparecem por meia hora (até 30 dias). Dados do ONS.</p>
       </div>
       <div class="barra-tit" data-so="ger">
         <h1 class="titulo">Geração do subsistema Norte</h1>
@@ -118,11 +119,15 @@
       </div>
       <div class="barra-tit" data-so="prog">
         <h1 class="titulo">Geração programada de AM, AP e RR</h1>
-        <p class="nota-reg">Programação Diária do ONS: geração programada de cada usina e MMGD programada, por meia hora. A programação de amanhã sai por volta das 18 h.</p>
+        <p class="nota-reg">Programação Diária do ONS: geração programada de cada usina e geração programada MMGD, por meia hora. A programação de amanhã sai por volta das 18 h.</p>
       </div>
       <div class="barra-tit" data-so="inq">
         <h1 class="titulo">Validação elétrica: inequações</h1>
         <p class="nota-reg">Percentual de uso de cada inequação por meia hora, da Validação Elétrica da Programação (PDO-VAL) do ONS. 100% é o limite.</p>
+      </div>
+      <div class="barra-tit" data-so="leg">
+        <h1 class="titulo">Legendas</h1>
+        <p class="nota-reg">O que significa cada valor do painel, com o nome original do campo nos dados do ONS e de onde ele vem.</p>
       </div>
       <div class="barra-tit" data-so="adm">
         <h1 class="titulo">Acessos ao painel</h1>
@@ -254,13 +259,13 @@
           <div class="metricas" id="prgCards"></div>
           <p class="ref" id="prgRef"></p>
         </div>
-        <div class="chart chart-ger"><canvas id="prgGraf" role="img" aria-label="Geração programada por fonte, empilhada, e MMGD programada, em MW"></canvas></div>
+        <div class="chart chart-ger"><canvas id="prgGraf" role="img" aria-label="Geração programada por tipo de geração, empilhada, e geração programada MMGD, em MW"></canvas></div>
       </article>
       <div class="cartao">
         <h2>Usinas</h2>
         <p class="mut">Geração programada de cada usina no dia. "Na meia hora" é a meia hora de referência dos cartões acima.</p>
         <div class="tabela"><table id="tabUsinas">
-          <thead><tr><th>Usina</th><th>Estado</th><th>Fonte</th><th>Modalidade</th><th class="num">Na meia hora</th><th class="num">Máxima</th><th class="num">Energia no dia</th></tr></thead>
+          <thead><tr><th>Nome da usina</th><th>Estado</th><th>Tipo de geração</th><th>Modalidade de operação</th><th class="num">Na meia hora</th><th class="num">Máxima</th><th class="num">Energia no dia</th></tr></thead>
           <tbody></tbody>
         </table></div>
       </div>
@@ -334,10 +339,84 @@
       </div>
     </section>
 
+    <section id="secLeg" class="adm" aria-label="Legendas dos valores do painel" data-so="leg">
+      <div class="cartao">
+        <h2>Carga AM, AP e RR</h2>
+        <p class="mut">Fontes: Carga Verificada e Carga Programada da API aberta do ONS (<code>apicarga.ons.org.br/prd/cargaverificada</code> e <code>/prd/cargaprogramada</code>, por meia hora), carga em tempo real (<code>tr.ons.org.br</code>, conjuntos <code>Carga_AM_json</code>, <code>Carga_AP_json</code> e <code>Carga_RR_json</code>, por minuto, só hoje) e Programação Diária do ONS (dados abertos).</p>
+        <div class="tabela"><table class="tab-leg">
+          <thead><tr><th>No painel</th><th>Nome original</th><th>O que significa</th><th>Unidade</th></tr></thead>
+          <tbody>
+            <tr><td>Carga global</td><td><code>val_cargaglobal</code><br><small>hoje: <code>carga</code> de <code>Carga_XX_json</code></small></td><td>Carga total da área, incluindo a parte atendida pela micro e minigeração distribuída (MMGD, sobretudo painéis solares de consumidores). É a curva mais alta do gráfico. Hoje vem do tempo real, minuto a minuto; nos outros dias, da carga verificada por meia hora.</td><td>MW</td></tr>
+            <tr><td>Carga global sem MMGD</td><td><code>val_cargaglobalsmmgd</code></td><td>Carga global menos a MMGD: o que a rede precisa suprir com geração centralizada. Hoje, minuto a minuto, é calculada como carga global em tempo real − carga MMGD da meia hora.</td><td>MW</td></tr>
+            <tr><td>Carga MMGD</td><td><code>val_cargammgd</code></td><td>Geração estimada da MMGD na área, apurada pelo ONS (verificada). Escala da direita.</td><td>MW médio da meia hora</td></tr>
+            <tr><td>Carga global programada</td><td><code>val_cargaglobalprogramada</code></td><td>Carga global prevista pelo ONS na programação do dia. O horário marca o fim da meia hora.</td><td>MW médio da meia hora</td></tr>
+            <tr><td>Geração programada MMGD</td><td><code>val_geracaoprogramada</code><br><small>das usinas "MMGD Fotovoltaica Totalizada na Barra N"</small></td><td>MMGD prevista pelo ONS para cada meia hora, na Programação Diária (vem do DESSEM). Escala da direita.</td><td>MW</td></tr>
+            <tr><td>Δ global − programada</td><td class="mut">calculado no painel</td><td>Carga global da última meia hora completa (média dos minutos) menos a carga global programada da mesma meia hora. Positivo: a carga ficou acima do programado.</td><td>MW</td></tr>
+            <tr><td>Δ global − sem MMGD</td><td class="mut">calculado no painel</td><td>Carga global − carga global sem MMGD no último ponto, ou seja, quanto a MMGD está abatendo da carga.</td><td>MW</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="cartao">
+        <h2>Geração Norte</h2>
+        <p class="mut">Fonte: dados públicos em tempo real do ONS (<code>tr.ons.org.br</code>, conjuntos <code>Geracao_Norte_&lt;Fonte&gt;_json</code> e <code>Carga_Norte_json</code>), por minuto, só hoje.</p>
+        <div class="tabela"><table class="tab-leg">
+          <thead><tr><th>No painel</th><th>Nome original</th><th>O que significa</th><th>Unidade</th></tr></thead>
+          <tbody>
+            <tr><td>Hidráulica, Térmica, Eólica, Solar, Nuclear</td><td><code>geracao</code><br><small>de <code>Geracao_Norte_Hidraulica_json</code> etc.</small></td><td>Geração verificada de cada fonte no subsistema Norte. O Norte não tem nuclear.</td><td>MW</td></tr>
+            <tr><td>Geração total</td><td class="mut">calculado no painel</td><td>Soma das fontes no minuto.</td><td>MW</td></tr>
+            <tr><td>Carga Norte</td><td><code>carga</code><br><small>de <code>Carga_Norte_json</code></small></td><td>Carga do subsistema Norte inteiro (inclui Pará, Tocantins, Maranhão e os três estados).</td><td>MW</td></tr>
+            <tr><td>Geração − carga</td><td class="mut">calculado no painel</td><td>Positivo: o Norte gera mais do que consome e exporta; negativo: importa.</td><td>MW</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="cartao">
+        <h2>Cruzamento</h2>
+        <p class="mut">Fonte: as mesmas da Geração Norte e da Carga, casadas minuto a minuto, só hoje.</p>
+        <div class="tabela"><table class="tab-leg">
+          <thead><tr><th>No painel</th><th>Nome original</th><th>O que significa</th><th>Unidade</th></tr></thead>
+          <tbody>
+            <tr><td>Carga AM + AP + RR</td><td><code>val_cargaglobal</code><br><small>tempo real</small></td><td>Carga global somada dos três estados.</td><td>MW</td></tr>
+            <tr><td>Participação no Norte</td><td class="mut">calculado no painel</td><td>Carga AM + AP + RR ÷ carga Norte.</td><td>%</td></tr>
+            <tr><td>Cobertura térmica</td><td class="mut">calculado no painel</td><td>Geração térmica do Norte ÷ carga AM + AP + RR.</td><td>%</td></tr>
+            <tr><td>Saldo Norte</td><td class="mut">calculado no painel</td><td>Geração total do Norte − carga Norte.</td><td>MW</td></tr>
+            <tr><td>Saldo no pico</td><td class="mut">calculado no painel</td><td>Saldo Norte no minuto de maior carga AM + AP + RR.</td><td>MW</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="cartao">
+        <h2>Programação</h2>
+        <p class="mut">Fonte: Programação Diária do ONS (dados abertos, arquivo <code>PROGRAMACAO_DIARIA_AAAA_MM_DD</code>), publicada por volta das 18 h da véspera.</p>
+        <div class="tabela"><table class="tab-leg">
+          <thead><tr><th>No painel</th><th>Nome original</th><th>O que significa</th><th>Unidade</th></tr></thead>
+          <tbody>
+            <tr><td>Nome da usina</td><td><code>nom_usina</code></td><td>Nome da usina na programação.</td><td>–</td></tr>
+            <tr><td>Estado</td><td><code>id_estado</code></td><td>Sigla do estado da usina.</td><td>–</td></tr>
+            <tr><td>Tipo de geração</td><td><code>tip_geracao</code></td><td>Fonte da usina (hidráulica, térmica, eólica, solar etc.).</td><td>–</td></tr>
+            <tr><td>Modalidade de operação</td><td><code>nom_modalidadeoperacao</code></td><td>Como o ONS despacha a usina (por exemplo, tipo I, II ou III).</td><td>–</td></tr>
+            <tr><td>Na meia hora, Máxima</td><td><code>val_geracaoprogramada</code></td><td>Geração programada na meia hora de referência e o maior valor do dia. Cada meia hora é um <code>num_patamar</code> de 1 a 48, em horário de Brasília.</td><td>MW</td></tr>
+            <tr><td>Energia no dia</td><td class="mut">calculado no painel</td><td>Soma das 48 meias horas × 0,5 h.</td><td>MWh</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="cartao">
+        <h2>Inequações</h2>
+        <p class="mut">Fonte: Validação Elétrica da Programação (PDO-VAL) do ONS, arquivo <code>VAL_PDES_AAAAMMDD.pdf</code> no SINtegre, tabelas das inequações XGJP e JPOR.</p>
+        <div class="tabela"><table class="tab-leg">
+          <thead><tr><th>No painel</th><th>Nome original</th><th>O que significa</th><th>Unidade</th></tr></thead>
+          <tbody>
+            <tr><td>Resultado (MW)</td><td><code>Resultado (MW)</code></td><td>Valor da inequação calculado na programação para a meia hora.</td><td>MW</td></tr>
+            <tr><td>Valor limite superior (MW)</td><td><code>Valor limite superior (MW)</code></td><td>Limite máximo que a inequação pode atingir.</td><td>MW</td></tr>
+            <tr><td>Percentual limite superior (%)</td><td><code>Percentual limite superior (%)</code></td><td>Resultado ÷ valor limite superior. A linha de 100% é o limite; acima dele, em vermelho.</td><td>%</td></tr>
+            <tr><td>Hora</td><td><code>Patamar</code></td><td>Meia hora do dia (no PDF, HH:MM-HH:MM; o painel mostra o início).</td><td>–</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
     <section class="cartao medicao" aria-label="Medição de delta">
       <div class="med-txt">
         <h2>Medição de Δ no gráfico</h2>
-        <p class="mut">Clique em dois pontos do mesmo gráfico; o segundo pode ser de outra curva (ex.: carga medida e carga sem MMGD no mesmo horário). Zoom: arraste sobre o gráfico, Ctrl + roda do mouse ou os botões + e −. No celular, use pinça.</p>
+        <p class="mut">Clique em dois pontos do mesmo gráfico; o segundo pode ser de outra curva (ex.: carga global e carga global sem MMGD no mesmo horário). Zoom: arraste sobre o gráfico, Ctrl + roda do mouse ou os botões + e −. No celular, use pinça.</p>
       </div>
       <div class="med-res">
         <output id="medRes" aria-live="polite">Selecione o primeiro ponto.</output>
@@ -373,12 +452,12 @@
         </header>
         <div class="info">
         <div class="metricas">
-          <div class="m"><span class="k">Carga medida</span><b data-m="medida">–</b></div>
-          <div class="m"><span class="k">MMGD</span><b data-m="mmgd">–</b></div>
-          <div class="m"><span class="k">Carga sem MMGD</span><b data-m="com_mmgd">–</b></div>
-          <div class="m"><span class="k">Carga programada</span><b data-m="prevista">–</b></div>
-          <div class="m"><span class="k">Δ carga − programada</span><b data-m="d_prog">–</b></div>
-          <div class="m m-dest"><span class="k">Δ sem MMGD − medida</span><b data-m="d_mmgd">–</b></div>
+          <div class="m"><span class="k">Carga global sem MMGD</span><b data-m="medida">–</b></div>
+          <div class="m"><span class="k">Carga MMGD</span><b data-m="mmgd">–</b></div>
+          <div class="m"><span class="k">Carga global</span><b data-m="com_mmgd">–</b></div>
+          <div class="m"><span class="k">Carga global programada</span><b data-m="prevista">–</b></div>
+          <div class="m"><span class="k">Δ global − programada</span><b data-m="d_prog">–</b></div>
+          <div class="m m-dest"><span class="k">Δ global − sem MMGD</span><b data-m="d_mmgd">–</b></div>
         </div>
         <p class="ref"></p>
         </div>

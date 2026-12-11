@@ -41,11 +41,11 @@ const SOLOS = ['GER', 'CZG', 'CZP', 'PRG', 'INQ'];   // gráficos fora da aba Ca
 const grupo = c => c === 'GER' ? 'ger' : c === 'PRG' ? 'prog' : c === 'INQ' ? 'inq' : c.startsWith('CZ') ? 'cruz' : 'carga';   // o zoom só sincroniza dentro do grupo
 const pct1 = n => n == null || !isFinite(n) ? '–' : n.toFixed(1).replace('.', ',') + '%';
 const CURVAS = [
-  { chave: 'medida', rotulo: 'Carga medida' },
-  { chave: 'com_mmgd', rotulo: 'Carga sem MMGD' },   // campo com_mmgd = carga global (linha alta)
-  { chave: 'prevista', rotulo: 'Carga programada' },
-  { chave: 'mmgd', rotulo: 'MMGD verificada' },          // eixo da direita
-  { chave: 'mmgd_prog', rotulo: 'MMGD programada' },     // eixo da direita (Programação Diária do ONS)
+  { chave: 'medida', rotulo: 'Carga global sem MMGD' },   // val_cargaglobalsmmgd
+  { chave: 'com_mmgd', rotulo: 'Carga global' },   // val_cargaglobal (linha alta, inclui a MMGD)
+  { chave: 'prevista', rotulo: 'Carga global programada' },   // val_cargaglobalprogramada
+  { chave: 'mmgd', rotulo: 'Carga MMGD' },          // val_cargammgd, eixo da direita
+  { chave: 'mmgd_prog', rotulo: 'Geração programada MMGD' },     // val_geracaoprogramada, eixo da direita (Programação Diária do ONS)
 ];
 const COR_MMGD = '#8a7fbf';
 
@@ -237,7 +237,7 @@ function mostrarPainel(s) {
     $('formAdm').onsubmit = ev => { ev.preventDefault(); acaoAdm('liberar', $('admEmail').value); };
     $('admBloquear').onclick = () => acaoAdm('bloquear', $('admEmail').value);
     const salva = lido('aba');
-    mudarAba(['ger', 'cruz', 'prog', 'inq'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
+    mudarAba(['ger', 'cruz', 'prog', 'inq', 'leg'].includes(salva) || (salva === 'adm' && papel === 'admin') ? salva : 'carga', false);
   }
   atualizar();
 }
@@ -337,7 +337,7 @@ function graficoPrg() {
   g.data.datasets = [
     ...TIPO_PRG.map((f, i) => ({ label: f.rotulo, $chave: f.chave, data: [], borderColor: f.cor, backgroundColor: f.cor + 'b3',
       borderWidth: 1, pointRadius: 0, pointHoverRadius: 3, tension: .2, stack: 'ger', fill: i === 0 ? 'origin' : '-1' })),
-    { label: 'MMGD programada', $chave: 'mmgd', data: [], borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 2, borderDash: [4, 4],
+    { label: 'Geração programada MMGD', $chave: 'mmgd', data: [], borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 2, borderDash: [4, 4],
       pointRadius: 0, pointHoverRadius: 3, tension: .25, stack: 'mmgd', fill: false, order: -1 },
   ];
   g.options.plugins.tooltip.callbacks.title = i => i.length ? `${hora(i[0].parsed.x - 1800e3)}–${hora(i[0].parsed.x)}` : '';
@@ -389,7 +389,7 @@ function desenharPrg(d) {
   const tipos = TIPO_PRG.filter(f => porTipo[f.chave]?.some(v => v));
   for (const f of tipos) { const v = porTipo[f.chave][ref]; card(f.rotulo, fmt(v), total[ref] ? `${(v / total[ref] * 100).toFixed(1).replace('.', ',')}% da geração` : '', f.cor); }
   if (usinas.length) card('Geração programada', fmt(total[ref]), `${usinas.filter(u => u.v[ref]).length} usinas gerando`, null, true);
-  if (temMmgd) card('MMGD programada', fmt(mmgd[ref]), 'geração distribuída', COR_MMGD);
+  if (temMmgd) card('Geração programada MMGD', fmt(mmgd[ref]), 'geração distribuída', COR_MMGD);
   const ests_txt = ests.join(' + ');
   $('prgCod').textContent = `${ests_txt} · por meia hora`;
   $('prgRef').textContent = d.vazio ? d.vazio
@@ -507,7 +507,7 @@ function desenharInq(d) {
   const cab = (t, cls) => { const c = document.createElement('th'); c.textContent = t; if (cls) c.className = cls; trh.append(c); };
   const umDia = !(d.dias > 1);
   cab(umDia ? 'Hora' : 'Dia');
-  for (const q of sel) { cab(`${q} (%)`, 'num'); if (umDia) { cab(`${q} valor`, 'num'); cab(`${q} limite`, 'num'); } }
+  for (const q of sel) { cab(`${q} percentual limite superior (%)`, 'num'); if (umDia) { cab(`${q} resultado (MW)`, 'num'); cab(`${q} valor limite superior (MW)`, 'num'); } }
   th.append(trh);
   const num1 = n => n == null ? '–' : n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const tdPct = (tr, v) => { const td = celula(tr, pct(v), 'num'); if (v >= 100) td.classList.add('acima'); };
@@ -519,7 +519,7 @@ function desenharInq(d) {
       for (const q of sel) { const l = idx[q + h]; tdPct(tr, l?.perc); celula(tr, num1(l?.valor), 'num'); celula(tr, num1(l?.lim_sup), 'num'); }
       tb.append(tr);
     }
-    $('inqTabTit').textContent = 'Valores por meia hora'; $('inqTabNota').textContent = 'Valor verificado na programação e limite superior da inequação. Em vermelho, meias horas no limite ou acima.';
+    $('inqTabTit').textContent = 'Valores por meia hora'; $('inqTabNota').textContent = 'Resultado da inequação na programação e valor limite superior. Em vermelho, meias horas com percentual do limite superior de 100% ou mais.';
   } else {
     const dias = [...new Set(sel.flatMap(q => (por[q] || []).map(l => l.dia)))].sort().reverse();
     for (const dd of dias) {
@@ -527,7 +527,7 @@ function desenharInq(d) {
       for (const q of sel) { const ls = (por[q] || []).filter(l => l.dia === dd); tdPct(tr, ls.length ? Math.max(...ls.map(l => l.perc)) : null); }
       tb.append(tr);
     }
-    $('inqTabTit').textContent = 'Pico de cada dia'; $('inqTabNota').textContent = 'Maior % de uso do dia. Para ver cada meia hora, volte o período para 1 dia.';
+    $('inqTabTit').textContent = 'Pico de cada dia'; $('inqTabNota').textContent = 'Maior percentual limite superior do dia. Para ver cada meia hora, volte o período para 1 dia.';
   }
   if (!tb.childElementCount) { const tr = document.createElement('tr'); celula(tr, 'Sem dados.', 'vazio').colSpan = Math.max(1, trh.childElementCount); tb.append(tr); }
 }
@@ -641,7 +641,7 @@ function desenharCruz(ger, car) {
   const ini = new Date(hoje() + 'T00:00:00-03:00').getTime();
   const fontes = Object.fromEntries(FONTES.map(f => [f.chave, porMinuto(ger.fontes?.[f.chave])]));
   const cargaN = porMinuto(ger.carga);
-  // carga global (rotulada "sem MMGD"), a mesma base da carga do Norte; sem ela, a medida
+  // carga global (val_cargaglobal), a mesma base da carga do Norte; sem ela, a medida
   const carga3 = porMinuto((car.serie || []).filter(x => (x.com_mmgd ?? x.medida) != null).map(x => [Date.parse(x.instante), x.com_mmgd ?? x.medida]));
   // minutos em que há geração, carga Norte e carga dos três estados
   const presentes = FONTES.filter(f => fontes[f.chave].size);
@@ -683,7 +683,7 @@ function desenharCruz(ger, car) {
   const c3 = carga3.get(t), cn = cargaN.get(t), gt = total(t), tt = ter.get(t);
   const pico = ts.reduce((a, b) => carga3.get(b) > carga3.get(a) ? b : a, ts[0]);
   const saldoPico = total(pico) - cargaN.get(pico);
-  card('Carga AM + AP + RR', fmt(c3), 'carga sem MMGD', '#8a7fbf');
+  card('Carga AM + AP + RR', fmt(c3), 'carga global', '#8a7fbf');
   card('Participação no Norte', pct1(c3 / cn * 100), `resto do Norte: ${fmt(cn - c3)}`);
   card('Cobertura térmica', tt != null ? pct1(tt / c3 * 100) : '–', tt != null ? `térmica Norte: ${fmt(tt)}` : 'sem térmica', '#e25839');
   card('Saldo Norte', fmtS(gt - cn), gt >= cn ? 'Norte exporta' : 'Norte importa');
@@ -861,11 +861,11 @@ function criarGrafico(canvas, cod) {
   const g = new Chart(canvas, {
     type: 'line',
     data: { datasets: [
-      { label: 'Carga medida', data: [], borderColor: tinta, backgroundColor: tinta, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
-      { label: 'Carga sem MMGD', data: [], borderColor: mmgd, backgroundColor: mmgd + '2e', fill: { target: 0, above: mmgd + '2e', below: 'transparent' }, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
-      { label: 'Carga programada', data: [], borderColor: prev, backgroundColor: prev, borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
-      { label: 'MMGD verificada', data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 4, tension: .2 },
-      { label: 'MMGD programada', data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: CURVAS[0].rotulo, data: [], borderColor: tinta, backgroundColor: tinta, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: CURVAS[1].rotulo, data: [], borderColor: mmgd, backgroundColor: mmgd + '2e', fill: { target: 0, above: mmgd + '2e', below: 'transparent' }, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: CURVAS[2].rotulo, data: [], borderColor: prev, backgroundColor: prev, borderWidth: 2, borderDash: [6, 5], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
+      { label: CURVAS[3].rotulo, data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, pointRadius: 0, pointHoverRadius: 4, tension: .2 },
+      { label: CURVAS[4].rotulo, data: [], yAxisID: 'y2', borderColor: COR_MMGD, backgroundColor: COR_MMGD, borderWidth: 1.6, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 4, tension: .25 },
     ]},
     options: {
       responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
@@ -902,7 +902,7 @@ function criarGrafico(canvas, cod) {
             footer: i => {
               if (SOLOS.includes(i[0]?.chart?.$area)) return '';
               const m = i.find(x => x.datasetIndex === 0), c = i.find(x => x.datasetIndex === 1);
-              return m && c && m.parsed.x === c.parsed.x ? `Δ sem MMGD − medida: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
+              return m && c && m.parsed.x === c.parsed.x ? `Δ global − sem MMGD: ${fmtS(c.parsed.y - m.parsed.y)}` : '';
             },
           },
         },
@@ -1039,6 +1039,12 @@ async function atualizar() {
   $('dot').className = 'dot load'; $('st').textContent = 'consultando…';
   let cedo = 0;
   try {
+    if (aba === 'leg') {   // aba Legendas: só texto, nada a consultar
+      $('erro').hidden = true;
+      $('dot').className = 'dot'; $('st').textContent = 'Legendas';
+      $('consulta').textContent = ''; $('regs').textContent = 'fonte: ONS (APIs e dados abertos)';
+      return;
+    }
     if (aba === 'ger') {
       const r = await fetch('/api/geracao?sub=Norte', { credentials: 'same-origin' });
       const d = await r.json().catch(() => ({}));
@@ -1172,7 +1178,7 @@ function desenhar(cod, d) {
   const cardMmgd = el.querySelector('[data-m="mmgd"]').parentElement;
   let sub = cardMmgd.querySelector('small');
   if (progMmgd == null) sub?.remove();
-  else { if (!sub) { sub = document.createElement('small'); cardMmgd.append(sub); } sub.textContent = `programada: ${fmt(progMmgd)}`; }
+  else { if (!sub) { sub = document.createElement('small'); cardMmgd.append(sub); } sub.textContent = `geração programada: ${fmt(progMmgd)}`; }
   const fonte = { tempo_real: 'carga em tempo real (ONS, minuto a minuto) e MMGD verificada da meia hora', misto: 'tempo real e carga verificada (ONS)', historico: 'carga minuto a minuto guardada pelo painel (tempo real do ONS) e MMGD verificada da meia hora', verificada: 'carga verificada (ONS, meia hora)', simulada: 'dados simulados' }[d.fonte_medida] || '';
   const partes = [];
   if (u) partes.push(`Referência: ${hora(u.instante)} de ${new Date(u.instante).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}${fonte ? ', ' + fonte : ''}.`);

@@ -335,7 +335,8 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 .aba:hover { color: var(--tinta); }
 .aba[aria-selected="true"] { color: var(--tinta); border-bottom-color: var(--ambar); }
 /* data-so lista as abas em que o elemento aparece (ex.: "carga prog") */
-.conteudo[data-aba="carga"] [data-so]:not([data-so~="carga"]), .conteudo[data-aba="ger"] [data-so]:not([data-so~="ger"]), .conteudo[data-aba="cruz"] [data-so]:not([data-so~="cruz"]), .conteudo[data-aba="adm"] [data-so]:not([data-so~="adm"]), .conteudo[data-aba="prog"] [data-so]:not([data-so~="prog"]), .conteudo[data-aba="inq"] [data-so]:not([data-so~="inq"]) { display: none !important; }
+.conteudo[data-aba="carga"] [data-so]:not([data-so~="carga"]), .conteudo[data-aba="ger"] [data-so]:not([data-so~="ger"]), .conteudo[data-aba="cruz"] [data-so]:not([data-so~="cruz"]), .conteudo[data-aba="adm"] [data-so]:not([data-so~="adm"]), .conteudo[data-aba="prog"] [data-so]:not([data-so~="prog"]), .conteudo[data-aba="inq"] [data-so]:not([data-so~="inq"]), .conteudo[data-aba="leg"] [data-so]:not([data-so~="leg"]) { display: none !important; }
+.conteudo[data-aba="leg"] .medicao, .conteudo[data-aba="leg"] .campo-inline, .conteudo[data-aba="leg"] #btn,
 .conteudo[data-aba="adm"] .medicao, .conteudo[data-aba="adm"] .campo-inline, .conteudo[data-aba="adm"] .status .regs { display: none; }
 
 /* Login por código */
@@ -435,3 +436,10 @@ input:focus, select:focus { outline: none; border-color: var(--petroleo-500); bo
 #secInq .area-top > div:first-child { min-width: 0; flex: 1 1 220px; }
 #secInq { grid-template-columns: minmax(0, 1fr); }
 #secInq > * { min-width: 0; }
+
+/* Legendas */
+.tab-leg td { vertical-align: top; }
+.tab-leg td:nth-child(2) { font-size: 12.5px; overflow-wrap: anywhere; }
+.tab-leg small { color: var(--mut); }
+#secLeg .mut code { overflow-wrap: anywhere; }
+.tab-leg td:nth-child(3) { min-width: 260px; }
